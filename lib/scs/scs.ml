@@ -1,7 +1,8 @@
 open Ctypes
 open Foreign
 open Result.Syntax
-open Common
+open Common.Ffi
+open Common.Linalg
 
 type status =
   | Failed

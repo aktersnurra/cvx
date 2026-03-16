@@ -1,7 +1,8 @@
 open Ctypes
 open Foreign
 open Result.Syntax
-open Common
+open Common.Ffi
+open Common.Linalg
 
 type osqp_csc_matix = {
   ptr : Bindings.osqp_csc_matrix structure ptr;
@@ -195,7 +196,7 @@ let cleanup t =
 let define_qp ~p ~q ~a ~l ~u =
   let n = Array.length q in
   let m = Array.length l in
-  let* p =
+  let p =
     assert_symmetric p |> to_upper_triangular p |> Csc.of_dense |> osqp_of_csc
   in
   let a = Csc.of_dense a |> osqp_of_csc in
@@ -287,7 +288,8 @@ let update_matrices t ?p ?a () =
   in
   let px =
     Option.map
-      (fun p -> to_upper_triangular p |> Csc.of_dense |> fun c -> floats c.values)
+      (fun p ->
+        to_upper_triangular p |> Csc.of_dense |> fun c -> floats c.values)
       p
   in
   let ax = Option.map (fun a -> Csc.of_dense a |> fun c -> floats c.values) a in

@@ -191,7 +191,12 @@ module Compiler = struct
 
   let extract_objective : type a. a expr -> qp_coeffs -> qp_coeffs =
     fun e acc -> match e with
-      | Quad_form (Var v, p) -> blit_block acc.p p v.index
+      | Quad_form (Var v, p) -> 
+          let idx = Option.get v.index in
+          blit_block acc.p p idx
+          acc
+      | Sum_sq (Var v) -> 
+        
 
   let extract_qp (Minimize (obj, constrs)) =
     let vars = Var_set.union (collect_vars obj) (collect_vars constrs) in
