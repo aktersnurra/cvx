@@ -175,14 +175,16 @@ let test_updates_only_what_changes () =
   Alcotest.(check bool) "b" true (!last_update.b <> None)
 
 (* A certificate that uses only rows an atom added names the constraint the
-   atom is in, and one that uses only rows from the objective names none. *)
+   atom is in. Rows from the objective count only for an atom with a domain.
+   The expressions are constant so that a single row is a certificate. *)
 let test_certificate_owners () =
   let open Syntax in
-  let x = var ~name:"x" 2 in
+  let k = vec [| 1.; 2. |] in
   let problem =
-    minimize (norm2 x)
+    minimize
+      (norm2 k - log (const 4.))
       ~subject_to:
-        [ Constraint.named "linear" (sum x <=. 1.); Constraint.named "ball" (norm2 x <=. 1.) ]
+        [ Constraint.named "linear" (const 0. <=. 1.); Constraint.named "ball" (norm2 k <=. 1.) ]
   in
   let names rows =
     certificate.contents <-
@@ -197,12 +199,44 @@ let test_certificate_owners () =
         | _ -> Alcotest.fail "expected Infeasible")
   in
   (* Rows: 0 and 1 are the two inequalities; 2-4 are the cone of the
-     objective's norm; 5-7 the cone of the constraint's. *)
-  Alcotest.(check (list int)) "cones" [ 3; 3 ] (program problem).cones.soc;
+     objective's norm; 5-7 the cone of the constraint's; 8-10 the cone of the
+     objective's log. *)
+  let cones = (program problem).cones in
+  Alcotest.(check (list int)) "second-order cones" [ 3; 3 ] cones.soc;
+  Alcotest.(check int) "exponential cones" 1 cones.exp;
   Alcotest.(check (list string)) "direct row" [ "linear" ] (names [ 0 ]);
-  Alcotest.(check (list string)) "objective cone" [] (names [ 3 ]);
+  Alcotest.(check (list string)) "objective atom without a domain" [] (names [ 3 ]);
+  Alcotest.(check (list string)) "objective atom with a domain"
+    [ "the domain of the objective" ] (names [ 9 ]);
   Alcotest.(check (list string)) "constraint cone" [ "ball" ] (names [ 6 ]);
-  Alcotest.(check (list string)) "problem order" [ "linear"; "ball" ] (names [ 7; 0 ])
+  Alcotest.(check (list string)) "problem order"
+    [ "the domain of the objective"; "linear"; "ball" ] (names [ 7; 0; 10 ])
+
+(* A certificate that leaves a variable's column uncancelled is missing a
+   row, which can be any row on that column. *)
+let test_incomplete_certificate () =
+  let open Syntax in
+  let x = var 1 and y = var 1 in
+  let problem =
+    minimize (x + y)
+      ~subject_to:
+        [
+          Constraint.named "first" (x >=. 1.);
+          Constraint.named "second" (x <=. 0.);
+          Constraint.named "elsewhere" (y <=. 0.);
+        ]
+  in
+  let names y =
+    certificate.contents <- Some (fun _ -> y);
+    Fun.protect
+      ~finally:(fun () -> certificate.contents <- None)
+      (fun () ->
+        match compile ~solver:fake problem |> ok |> solve with
+        | Error (Infeasible names) -> names
+        | _ -> Alcotest.fail "expected Infeasible")
+  in
+  Alcotest.(check (list string)) "complete" [ "first"; "second" ] (names [| 1.; 1.; 0. |]);
+  Alcotest.(check (list string)) "missing a row" [ "first"; "second" ] (names [| 1.; 0.; 0. |])
 
 let test_parameter_products () =
   let open Syntax in
@@ -303,6 +337,35 @@ let test_parameters () =
   Alcotest.(check bool) "bind the wrong length" true
     (raises_invalid_argument (fun () -> bind p [| 1. |]))
 
+(* Solving and evaluating must not disagree about a parameter's value. *)
+let test_parameter_bound_twice () =
+  let open Syntax in
+  let x = var 1 and p = param "p" 1 in
+  let compiled = compile ~solver:fake (minimize (sum_squares (x - p))) |> ok in
+  match solve compiled ~params:[ bind p [| 1. |]; bind p [| 2. |] ] with
+  | Error (Invalid_parameter _) -> ()
+  | _ -> Alcotest.fail "expected Invalid_parameter"
+
+let test_warm_start_from_another_problem () =
+  let x = var 1 in
+  let compiled () = compile ~solver:fake (minimize (sum_squares x)) |> ok in
+  let first = compiled () and second = compiled () in
+  let sol = solve first |> ok in
+  Alcotest.(check bool) "same problem" true (Result.is_ok (solve ~warm_start:sol first));
+  match solve ~warm_start:sol second with
+  | Error (Invalid_warm_start _) -> ()
+  | _ -> Alcotest.fail "expected Invalid_warm_start"
+
+(* The cone forms accept these points with value zero. *)
+let test_values_at_the_edge () =
+  let zero = const 0. in
+  Alcotest.(check (array (float 0.))) "0 / 0" [| 0. |] (evaluate (quad_over_lin zero zero));
+  Alcotest.(check (array (float 0.))) "0 log (0 / 0)" [| 0. |] (evaluate (rel_entr zero zero));
+  Alcotest.(check (array (float 0.))) "1 / 0" [| Float.infinity |]
+    (evaluate (quad_over_lin (const 1.) zero));
+  Alcotest.(check (array (float 0.))) "1 log (1 / 0)" [| Float.infinity |]
+    (evaluate (rel_entr (const 1.) zero))
+
 let test_duals_and_values () =
   let open Syntax in
   let x = var 2 and stranger = var 1 in
@@ -337,6 +400,10 @@ let () =
           case "updates only what changes" test_updates_only_what_changes;
           case "parameter products" test_parameter_products;
           case "certificate owners" test_certificate_owners;
+          case "incomplete certificate" test_incomplete_certificate;
+          case "parameter bound twice" test_parameter_bound_twice;
+          case "warm start from another problem" test_warm_start_from_another_problem;
+          case "values at the edge of a domain" test_values_at_the_edge;
           case "duals and values" test_duals_and_values;
         ] );
     ]

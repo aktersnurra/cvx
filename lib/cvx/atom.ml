@@ -203,15 +203,21 @@ let eval atom (args : float array list) : float array =
   | Quad_over_lin -> (
       match args with
       | [ x; [| y |] ] ->
-          [| (if y <= 0.0 then Float.infinity else sum_sq x /. y) |]
+          let top = sum_sq x in
+          [|
+            (if y > 0.0 then top /. y
+             else if y = 0.0 && top = 0.0 then 0.0
+             else Float.infinity);
+          |]
       | _ -> invalid_arg "Atom.eval")
   | Rel_entr -> (
       match args with
       | [ x; y ] ->
           Array.map2
             (fun x y ->
-              if x < 0.0 || y <= 0.0 then Float.infinity
+              if x < 0.0 || y < 0.0 then Float.infinity
               else if x = 0.0 then 0.0
+              else if y = 0.0 then Float.infinity
               else x *. Float.log (x /. y))
             x y
       | _ -> invalid_arg "Atom.eval")
@@ -252,6 +258,16 @@ let positive_part b (x : Lin_expr.t) =
       b.nonneg u.(i))
     x;
   u
+
+(* Whether the atom is only defined on part of the space, so that its graph
+   form restricts its argument and not just its value. *)
+let has_domain = function
+  | Quad_over_lin | Sqrt | Geo_mean | Log | Entr | Rel_entr | Power _ | Log_det _ ->
+      true
+  | Abs | Pos | Neg_part | Norm1 | Norm2 | Norm_inf | Max | Min | Sum_squares
+  | Quad_form _ | Exp | Power_abs _ | Sum_squares_pos | Log_sum_exp
+  | Sum_largest _ | Lambda_max _ ->
+      false
 
 let graph b atom (args : Lin_expr.t list) : Lin_expr.t =
   let x = match args with x :: _ -> x | [] -> invalid_arg "Atom.graph" in

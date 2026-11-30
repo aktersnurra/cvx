@@ -64,7 +64,9 @@ let sol = Cvx.solve compiled ~params:[ Cvx.Nonneg.bind gamma 2.5 ]
 ```
 
 An infeasible solve returns `Infeasible names`, the constraints the solver's
-certificate uses; the contradiction is among them.
+certificate uses, with `"the domain of the objective"` first when the
+objective is part of the reason. The list is as accurate as the certificate
+and can include a constraint that plays no part.
 
 See `examples/` for a lasso, a receding-horizon controller and a multi-period
 trading problem, and `lib/cvx/cvx.mli` for every atom.
@@ -136,7 +138,7 @@ let () =
 
 ### Settings
 
-Both solvers expose all upstream settings with sensible defaults:
+Both solvers expose the upstream numerical settings with sensible defaults:
 
 ```ocaml
 (* OSQP *)

@@ -291,11 +291,17 @@ type error =
   | Invalid_warm_start of string
   | Infeasible of string list
       (** The constraints the solver's certificate of infeasibility uses, by
-          name, or as written for one without a name. The contradiction is
-          among them; a solver may also include a constraint that plays no
-          part. Empty when the solver gives no certificate. *)
+          name, or as written for one without a name, preceded by
+          ["the domain of the objective"] when the objective is part of the
+          reason (as in maximizing [log x] subject to [x <= -1]). The list is
+          as accurate as the certificate: a solver may include a constraint
+          that plays no part, and where the certificate leaves a variable
+          unaccounted for, every constraint on that variable is listed. Empty
+          when the solver gives no certificate. *)
   | Unbounded
   | Iteration_limit
+      (** The solver stopped before meeting its tolerances. SCS reports this
+          for every result it marks inaccurate. *)
   | Solver_failed of string
 
 val error_to_string : error -> string

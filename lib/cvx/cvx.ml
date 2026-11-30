@@ -435,21 +435,40 @@ end
 (* A multiplier this far below the largest one is taken to be zero. *)
 let certificate_tolerance = 1e-6
 
-(* The constraints with a row the certificate uses, in problem order. *)
-let conflicting (problem : Problem.t) (canon : Canon.t) certificate =
-  let largest = Array.fold_left (fun m v -> Float.max m (Float.abs v)) 0.0 certificate in
-  let used = Hashtbl.create 8 in
-  Array.iteri
-    (fun i v ->
-      if Float.abs v > certificate_tolerance *. largest then
-        Hashtbl.replace used canon.owners.(i) ())
-    certificate;
-  List.concat_map Problem.flatten problem.constraints
-  |> List.filter_map (fun (c : Problem.constr) ->
-         match c with
-         | Le { id; name; _ } | Eq { id; name; _ } when Hashtbl.mem used id ->
-             Some (Option.value name ~default:(Problem.show_constr c))
-         | _ -> None)
+let objective_domain = "the domain of the objective"
+
+(* The constraints the certificate y uses, in problem order. A certificate has
+   A'y = 0. A solver that stops early can leave out a row with a small
+   multiplier although the proof needs it; that shows as a column of A'y
+   which the rows with a multiplier do not cancel at all. Every row on such a
+   column is then counted, since any of them may be the missing one. *)
+let conflicting (problem : Problem.t) (canon : Canon.t) ~(a : Sparse.Csc.t) y =
+  let largest = Array.fold_left (fun m v -> Float.max m (Float.abs v)) 0.0 y in
+  let weighty = Array.map (fun v -> Float.abs v > certificate_tolerance *. largest) y in
+  let used = Array.copy weighty in
+  for j = 0 to a.ncols - 1 do
+    let sum = ref 0.0 and size = ref 0.0 in
+    let rows f =
+      for k = a.col_pointers.(j) to a.col_pointers.(j + 1) - 1 do
+        f a.row_indices.(k) a.values.(k)
+      done
+    in
+    rows (fun i v ->
+        if weighty.(i) then begin
+          sum := !sum +. (v *. y.(i));
+          size := !size +. Float.abs (v *. y.(i))
+        end);
+    if Float.abs !sum > 0.5 *. !size then rows (fun i _ -> used.(i) <- true)
+  done;
+  let owners = Hashtbl.create 8 in
+  Array.iteri (fun i u -> if u then Hashtbl.replace owners canon.owners.(i) ()) used;
+  (if Hashtbl.mem owners Canon.objective_owner then [ objective_domain ] else [])
+  @ (List.concat_map Problem.flatten problem.constraints
+    |> List.filter_map (fun (c : Problem.constr) ->
+           match c with
+           | Le { id; name; _ } | Eq { id; name; _ } when Hashtbl.mem owners id ->
+               Some (Option.value name ~default:(Problem.show_constr c))
+           | _ -> None))
 
 module Problem = struct
   type t = Problem.t
@@ -475,28 +494,31 @@ let solve ?warm_start ?(params = []) (Compiled.Compiled c) =
         Error (Invalid_parameter (p.name ^ " has a value that is not finite"))
     | None -> Ok ()
   in
+  let by_id = Hashtbl.create 8 in
+  let* () =
+    List.fold_left
+      (fun acc ((p : Expr.param), v) ->
+        let* () = acc in
+        if Hashtbl.mem by_id p.id then
+          Error (Invalid_parameter (p.name ^ " is bound more than once"))
+        else Ok (Hashtbl.replace by_id p.id v))
+      (Ok ()) params
+  in
+  let data =
+    Canon.data canon ~param:(fun pref ->
+        (Hashtbl.find by_id pref.param).(pref.index))
+  in
   let* () =
     if canon.params = [] then Ok ()
     else
-      let by_id = Hashtbl.create 8 in
-      List.iter
-        (fun ((p : Expr.param), v) -> Hashtbl.replace by_id p.id v)
-        params;
-      let d =
-        Canon.data canon ~param:(fun pref ->
-            (Hashtbl.find by_id pref.param).(pref.index))
-      in
-      S.update c.work ?p:d.p ~q:d.q ?a:d.a ~b:d.b ()
+      S.update c.work ?p:data.p ~q:data.q ?a:data.a ~b:data.b ()
       |> Result.map_error (fun msg -> Solver_failed msg)
   in
   let* warm_start =
     match warm_start with
     | None -> Ok None
     | Some (w : Solution.t) ->
-        if
-          Array.length w.raw.x = Cone_program.num_vars canon.program
-          && Array.length w.raw.y = Cone_program.num_rows canon.program
-        then Ok (Some w.raw)
+        if w.canon == canon then Ok (Some w.raw)
         else
           Error (Invalid_warm_start "the solution is from a different problem")
   in
@@ -513,7 +535,11 @@ let solve ?warm_start ?(params = []) (Compiled.Compiled c) =
   | Error (Infeasible certificate) ->
       Error
         (Infeasible
-           (Option.fold ~none:[] ~some:(conflicting c.problem canon) certificate))
+           (Option.fold ~none:[]
+              ~some:
+                (conflicting c.problem canon
+                   ~a:(Option.value data.a ~default:canon.program.a))
+              certificate))
   | Error Unbounded -> Error Unbounded
   | Error Iteration_limit -> Error Iteration_limit
   | Error (Failed msg) -> Error (Solver_failed msg)

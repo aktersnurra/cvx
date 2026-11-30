@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Fixes from review
+
+- Infeasibility report: `"the domain of the objective"` is listed when the
+  objective's own domain is part of the contradiction. Where the certificate
+  leaves a variable's column uncancelled, every constraint on that variable
+  is listed; before, a constraint with a much smaller multiplier was dropped.
+- SCS adapter: a result SCS marks inaccurate is `Iteration_limit`. Before, a
+  run cut off after five iterations came back as a solution.
+- A parameter bound twice in one solve is `Invalid_parameter`. Before, the
+  solver used the last value and `Solution.objective` the first.
+- A warm start from another compiled problem of the same size is refused.
+- `quad_over_lin` and `rel_entr` evaluate to 0 at (0, 0), as their cone forms
+  allow.
+- `Osqp.setup` frees its settings and matrix wrappers when setup fails.
+- Tests: a rejected program must fail with a type clash, not any error; every
+  atom with a domain is checked to enforce it.
+
 ### Relative entropy
 
 - `Cvx.rel_entr x y`, `x log (x / y)`: convex in the pair. It is what the

@@ -494,6 +494,89 @@ let test_infeasibility_names_constraints () =
       Alcotest.(check (list string)) "domain" [ "negative"; "root" ] (List.sort compare names)
   | _ -> Alcotest.fail "domain: expected Infeasible"
 
+let infeasible_names name = function
+  | Error (Cvx.Infeasible names) -> names
+  | _ -> Alcotest.failf "%s: expected Infeasible" name
+
+(* With coefficients this far apart both solvers stop with a multiplier of
+   zero on the second constraint, although the first is feasible alone. *)
+let test_infeasibility_with_uneven_scales () =
+  let open Cvx in
+  let open Syntax in
+  let x = var 1 in
+  List.iter
+    (fun (name, solver) ->
+      let names =
+        compile ~solver
+          (minimize x
+             ~subject_to:
+               [
+                 Constraint.named "big" (1e-7 *. x >=. 1.);
+                 Constraint.named "nonpos" (x <=. 0.);
+               ])
+        |> ok |> solve |> infeasible_names name
+      in
+      Alcotest.(check (list string)) name [ "big"; "nonpos" ] names)
+    both
+
+(* The objective's own domain can be one half of the contradiction. *)
+let test_infeasible_objective_domain () =
+  let open Cvx in
+  let open Syntax in
+  let x = var 1 in
+  let names =
+    compile ~solver:scs
+      (maximize (log x) ~subject_to:[ Constraint.named "negative" (x <=. -1.) ])
+    |> ok |> solve |> infeasible_names "log"
+  in
+  Alcotest.(check (list string)) "log" [ "the domain of the objective"; "negative" ] names
+
+(* Every atom with a domain keeps its argument inside it: forcing the
+   argument out makes the problem infeasible, and the atom's constraint is
+   part of the reason although the bound on its value is never active. *)
+let test_atoms_enforce_their_domains () =
+  let open Cvx in
+  let open Syntax in
+  let one = const 1. in
+  let check name atom =
+    let x = var 1 in
+    let names =
+      compile ~solver:scs
+        (minimize (sum_squares x)
+           ~subject_to:
+             [ Constraint.named "atom" (atom x); Constraint.named "negative" (x <=. -1.) ])
+      |> ok |> solve |> infeasible_names name
+    in
+    List.iter
+      (fun n -> Alcotest.(check bool) (name ^ ": " ^ n) true (List.mem n names))
+      [ "atom"; "negative" ]
+  in
+  check "power" (fun x -> power x 2. <=. 100.);
+  check "quad_over_lin" (fun x -> quad_over_lin one x <=. 100.);
+  check "rel_entr, first" (fun x -> rel_entr x one <=. 100.);
+  check "rel_entr, second" (fun x -> rel_entr one x <=. 100.);
+  check "sqrt" (fun x -> sqrt x >=. -100.);
+  check "geo_mean" (fun x -> geo_mean (concat [ x; one ]) >=. -100.);
+  check "log" (fun x -> log x >=. -100.);
+  check "entr" (fun x -> entr x >=. -100.)
+
+(* SCS reports its best guess when it runs out of iterations; that is not a
+   solution. *)
+let test_scs_iteration_limit () =
+  let open Cvx in
+  let open Syntax in
+  let x = var 3 in
+  let solver =
+    Cvx_scs.solver ~settings:{ Cvx_scs.default_settings with max_iters = 5 } ()
+  in
+  match
+    compile ~solver (minimize (norm2 (x - vec [| 1.; 2.; 3. |]) + exp (index x 0)))
+    |> ok |> solve
+  with
+  | Error Iteration_limit -> ()
+  | Ok _ -> Alcotest.fail "expected Iteration_limit, got a solution"
+  | Error e -> Alcotest.failf "expected Iteration_limit, got %s" (error_to_string e)
+
 let () =
   let case name f = Alcotest.test_case name `Quick f in
   Alcotest.run "Problems"
@@ -532,5 +615,9 @@ let () =
           case "duals" test_duals;
           case "infeasible and unbounded" test_infeasible_and_unbounded;
           case "infeasibility names the constraints" test_infeasibility_names_constraints;
+          case "infeasibility with uneven scales" test_infeasibility_with_uneven_scales;
+          case "infeasible objective domain" test_infeasible_objective_domain;
+          case "atoms enforce their domains" test_atoms_enforce_their_domains;
+          case "SCS iteration limit" test_scs_iteration_limit;
         ] );
     ]

@@ -103,6 +103,18 @@ let test_setup_rejects_bad_data () =
   rejected "l too short" (setup ~l:[| 1.0 |] ());
   rejected "u too long" (setup ~u:[| 1.0; 1.0; 1.0; 1.0 |] ())
 
+(* OSQP refuses a P that is not positive semidefinite. Run under the heap
+   checker, so freeing the wrong thing on this path aborts the test. *)
+let test_setup_failure () =
+  let _, q, a, l, u = test_problem () in
+  let p = upper [| [| -4.0; 1.0 |]; [| 1.0; -2.0 |] |] in
+  for _ = 1 to 20 do
+    (match Osqp.setup ~settings ~p ~q ~a ~l ~u () with
+    | Error (Osqp.Setup_failed _) -> ()
+    | _ -> Alcotest.fail "expected Setup_failed");
+    Gc.full_major ()
+  done
+
 let test_rejects_wrong_lengths () =
   let p, q, a, l, u = test_problem () in
   let t = Osqp.setup ~settings ~p ~q ~a ~l ~u () |> unwrap in
@@ -172,6 +184,7 @@ let () =
             test_setup_rejects_bad_data;
           Alcotest.test_case "wrong vector lengths" `Quick
             test_rejects_wrong_lengths;
+          Alcotest.test_case "setup failure" `Quick test_setup_failure;
         ] );
       ("lifetimes", [ Alcotest.test_case "under GC" `Quick test_lifetimes ]);
     ]

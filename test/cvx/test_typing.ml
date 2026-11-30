@@ -9,7 +9,7 @@ let x = var 3 and w = var 3 and y = var 1
 let p = psd [| [| 1. |] |]
 |}
 
-let checks body = Typecheck.type_checks (prelude ^ "let _ = " ^ body)
+let type_error body = Typecheck.type_error (prelude ^ "let _ = " ^ body)
 
 let accepted =
   [
@@ -105,12 +105,28 @@ let rejected =
 
 let () =
   Typecheck.init ~cmi_dir:Sys.argv.(1);
-  let case expected (name, body) =
+  let accepts (name, body) =
     Alcotest.test_case name `Quick (fun () ->
-        Alcotest.(check bool) body expected (checks body))
+        Alcotest.(check (option string)) body None (type_error body))
+  in
+  (* A clash between two types, not an unbound name or a syntax error. *)
+  let rejects (name, body) =
+    Alcotest.test_case name `Quick (fun () ->
+        let clash = "but an expression was expected of type" in
+        match type_error body with
+        | None -> Alcotest.failf "%s type-checks" body
+        | Some msg ->
+            let found =
+              List.exists
+                (fun i -> String.sub msg i (String.length clash) = clash)
+                (List.init
+                   (max 0 (String.length msg - String.length clash + 1))
+                   Fun.id)
+            in
+            if not found then Alcotest.failf "%s fails for another reason: %s" body msg)
   in
   Alcotest.run ~argv:[| Sys.argv.(0) |] "Typing"
     [
-      ("accepted", List.map (case true) accepted);
-      ("rejected", List.map (case false) rejected);
+      ("accepted", List.map accepts accepted);
+      ("rejected", List.map rejects rejected);
     ]

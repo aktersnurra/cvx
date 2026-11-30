@@ -15,11 +15,14 @@ type t = {
   params : Expr.param list;
   duals : (int * (int * int)) list;  (* constraint id, first row, rows *)
   owners : int array;
-      (* per row, the id of the constraint it came from, atoms included;
-         [objective_owner] for a row that came from the objective *)
+      (* per row, the id of the constraint it came from, atoms included.
+         From the objective, [objective_owner] for a row of an atom with a
+         domain, which can make a problem infeasible, and [no_owner] for the
+         rest, which cannot. *)
 }
 
 let objective_owner = 0
+let no_owner = -1
 
 exception Unsupported of string
 
@@ -94,7 +97,15 @@ let rec lin st (e : Expr.t) : Lin_expr.t =
   | Dot_param (p, x) -> (
       try [| Lin_expr.dot_param (lin st p) (lin st x) |]
       with Lin_expr.Not_affine msg -> raise (Unsupported msg))
-  | Atom (atom, args) -> Atom.graph (builder st) atom (List.map (lin st) args)
+  | Atom (atom, args) ->
+      let args = List.map (lin st) args in
+      if st.owner = no_owner && Atom.has_domain atom then begin
+        st.owner <- objective_owner;
+        let value = Atom.graph (builder st) atom args in
+        st.owner <- no_owner;
+        value
+      end
+      else Atom.graph (builder st) atom args
 
 (* weight * |z|^2 in the objective, times the parameter [by] if given: new
    columns y with y = z, and 2 * weight on the diagonal of P at y. This keeps
@@ -168,7 +179,7 @@ let compile (problem : Problem.t) : (t, string) result =
       {
         offsets = Hashtbl.create 16;
         nvars = 0;
-        owner = objective_owner;
+        owner = no_owner;
         zero = [];
         nzero = 0;
         nonneg = [];

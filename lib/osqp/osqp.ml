@@ -244,7 +244,12 @@ let setup ?(settings = default_settings) ~p ~q ~a ~l ~u () =
     Gc.finalise (fun t -> cleanup t) t;
     Ok t
   end
-  else Error (Setup_failed (Int64.to_int exitflag))
+  else begin
+    Bindings.osqp_csc_matrix_free qp.p.ptr;
+    Bindings.osqp_csc_matrix_free qp.a.ptr;
+    Bindings.osqp_settings_free settings;
+    Error (Setup_failed (Int64.to_int exitflag))
+  end
 
 (* The finaliser on [t] frees the C workspace. Reading a field of [t] does not
    keep [t] alive, so without this a collection during the last operation on a

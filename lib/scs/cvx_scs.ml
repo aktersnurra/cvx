@@ -89,17 +89,15 @@ let solver ?(settings = default_settings) () : Solver.t =
       match
         Scs.solve ~warm_start:(Option.is_some warm_start) ?prev_sol t.scs ()
       with
-      | Ok (sol, info) ->
-          let status : Solver.status =
-            match info.status with
-            | Solved -> Optimal
-            | _ -> Optimal_inaccurate
-          in
-          Ok { x = sol.x; y = sol.y; status }
-      | Error (Solve_failed ((Infeasible | Infeasible_inaccurate), sol)) ->
-          Error (Infeasible (Some sol.y))
-      | Error (Solve_failed ((Unbounded | Unbounded_inaccurate), _)) ->
-          Error Unbounded
-      | Error (Solve_failed (Max_iter_reached, _)) -> Error Iteration_limit
+      (* SCS has no status of its own for running out of iterations or
+         time: it stops with its best guess and marks it inaccurate. *)
+      | Ok (sol, { status = Solved; _ }) -> Ok { x = sol.x; y = sol.y; status = Optimal }
+      | Ok _ -> Error Iteration_limit
+      | Error (Solve_failed (Infeasible, sol)) -> Error (Infeasible (Some sol.y))
+      | Error (Solve_failed (Unbounded, _)) -> Error Unbounded
+      | Error
+          (Solve_failed
+            ((Infeasible_inaccurate | Unbounded_inaccurate | Max_iter_reached), _)) ->
+          Error Iteration_limit
       | Error e -> Error (Failed ("SCS: " ^ describe e))
   end)

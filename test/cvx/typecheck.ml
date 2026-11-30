@@ -15,10 +15,16 @@ let init ~cmi_dir =
   Compmisc.init_path ();
   scope := Some (type_structure (Compmisc.initial_env ()) "open Cvx")
 
-let type_checks source =
+(* [None] when the source type-checks, otherwise the compiler's message. *)
+let type_error source =
   let scope =
     match !scope with Some s -> s | None -> failwith "Typecheck.init not called"
   in
   match type_structure scope source with
-  | _ -> true
-  | exception (Typecore.Error _ | Typemod.Error _ | Typetexp.Error _) -> false
+  | _ -> None
+  | exception ((Typecore.Error _ | Typemod.Error _ | Typetexp.Error _) as e) -> (
+      match Location.error_of_exn e with
+      | Some (`Ok report) -> Some (Format.asprintf "%a" Location.print_report report)
+      | _ -> Some (Printexc.to_string e))
+
+let type_checks source = type_error source = None
