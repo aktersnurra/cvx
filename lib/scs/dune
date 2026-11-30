@@ -1,6 +1,14 @@
+; The raw bindings and the safe wrapper of the C API.
 (library
  (name scs)
+ (public_name cvx-scs.raw)
  (modules scs bindings)
  (private_modules bindings)
- (libraries common ctypes ctypes.foreign)
- (c_library_flags (-lscsdir)))
+ (libraries cvx ctypes ctypes.foreign))
+
+; The adapter to Cvx.Solver.S.
+(library
+ (name cvx_scs)
+ (public_name cvx-scs)
+ (modules cvx_scs)
+ (libraries cvx scs))

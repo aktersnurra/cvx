@@ -1,0 +1,16 @@
+; These need both solver packages. Attached to cvx-scs, which depends on
+; cvx-osqp for its tests. The environment makes glibc abort on a corrupted
+; heap (see test/osqp/dune).
+(tests
+ (names test_solvers_together test_problems test_graph_forms)
+ (package cvx-scs)
+ (libraries cvx cvx-osqp cvx-osqp.raw cvx-scs cvx-scs.raw cvx_test_support
+   alcotest hegel)
+ (action
+  (setenv
+   MALLOC_CHECK_
+   3
+   (setenv
+    LD_PRELOAD
+    libc_malloc_debug.so.0
+    (run %{test})))))

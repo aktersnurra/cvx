@@ -1,0 +1,3 @@
+; lib/ocvx is the old DSL sketch. It does not build and is deleted once
+; cvx.mli exists (see .docs/specs/cvx.md).
+(dirs :standard \ ocvx)

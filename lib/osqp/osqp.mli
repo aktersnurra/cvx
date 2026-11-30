@@ -60,13 +60,18 @@ type t
 
 val setup :
   ?settings:settings ->
-  p:float array array ->
+  p:Cvx.Sparse.Csc.t ->
   q:float array ->
-  a:float array array ->
+  a:Cvx.Sparse.Csc.t ->
   l:float array ->
   u:float array ->
   unit ->
   (t, error) result
+(** Sets up [minimize ½xᵀPx + qᵀx subject to l ≤ Ax ≤ u].
+
+    [p] holds the upper triangle of the symmetric matrix P. The sparsity
+    patterns of [p] and [a] are fixed from here on. Returns [Invalid_data] if
+    the dimensions disagree or [p] has an entry below the diagonal. *)
 
 val solve : t -> (solution, error) result
 
@@ -83,7 +88,10 @@ val update_vectors :
 
 val update_matrices :
   t ->
-  ?p:float array array ->
-  ?a:float array array ->
+  ?p:Cvx.Sparse.Csc.t ->
+  ?a:Cvx.Sparse.Csc.t ->
   unit ->
   (unit, error) result
+(** Replaces the values of [p] and [a]. Each must have the sparsity pattern
+    given at setup, otherwise the result is [Invalid_data] and the solver is
+    unchanged. *)

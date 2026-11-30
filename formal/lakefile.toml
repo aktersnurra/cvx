@@ -1,0 +1,9 @@
+name = "cvxspec"
+defaultTargets = ["CvxSpec"]
+
+[[lean_lib]]
+name = "CvxSpec"
+
+[[lean_exe]]
+name = "oracle"
+root = "Oracle"

@@ -1,4 +1,7 @@
-let settings = { Scs.default_settings with verbose = false }
+open Cvx.Sparse
+
+let settings = Scs.default_settings
+let upper m = Csc.upper_triangle (Csc.of_dense m)
 
 let empty_cone : Scs.cone =
   {
@@ -23,8 +26,8 @@ let empty_cone : Scs.cone =
          c = [-1, -1]
          K = {0}^1 x R+^2 *)
 let test_problem () =
-  let p = [| [| 3.0; -1.0 |]; [| -1.0; 2.0 |] |] in
-  let a = [| [| -1.0; 1.0 |]; [| 1.0; 0.0 |]; [| 0.0; 1.0 |] |] in
+  let p = upper [| [| 3.0; -1.0 |]; [| -1.0; 2.0 |] |] in
+  let a = Csc.of_dense [| [| -1.0; 1.0 |]; [| 1.0; 0.0 |]; [| 0.0; 1.0 |] |] in
   let b = [| -1.0; 0.3; -0.5 |] in
   let c = [| -1.0; -1.0 |] in
   let cone = { empty_cone with z = 1; l = 2 } in
@@ -54,7 +57,7 @@ let test_solve_lp () =
   (* minimize  -x0 - x1
      subject to x0 + x1 <= 1, x0 >= 0, x1 >= 0
      conic form: Ax + s = b, s in R+^3 *)
-  let a = [| [| 1.0; 1.0 |]; [| -1.0; 0.0 |]; [| 0.0; -1.0 |] |] in
+  let a = Csc.of_dense [| [| 1.0; 1.0 |]; [| -1.0; 0.0 |]; [| 0.0; -1.0 |] |] in
   let b = [| 1.0; 0.0; 0.0 |] in
   let c = [| -1.0; -1.0 |] in
   let cone = { empty_cone with l = 3 } in
@@ -123,6 +126,67 @@ let test_warm_start () =
   Alcotest.(check (float 1e-2)) "x[0] matches" sol1.x.(0) sol2.x.(0);
   Alcotest.(check (float 1e-2)) "x[1] matches" sol1.x.(1) sol2.x.(1)
 
+let is_invalid_data = function Error (Scs.Invalid_data _) -> true | _ -> false
+let rejected name r = Alcotest.(check bool) name true (is_invalid_data r)
+
+let test_setup_rejects_bad_data () =
+  let p, a, b, c, cone = test_problem () in
+  let setup ?(p = p) ?(b = b) ?(c = c) () =
+    Scs.setup ~settings ~c ~a ~b ~p ~cone () |> Result.map ignore
+  in
+  rejected "p with an entry below the diagonal"
+    (setup ~p:(Csc.of_dense [| [| 3.0; -1.0 |]; [| -1.0; 2.0 |] |]) ());
+  rejected "p of the wrong size" (setup ~p:(upper [| [| 1.0 |] |]) ());
+  rejected "b too short" (setup ~b:[| 1.0 |] ());
+  rejected "c too long" (setup ~c:[| 1.0; 1.0; 1.0 |] ())
+
+let test_update_rejects_wrong_lengths () =
+  let p, a, b, c, cone = test_problem () in
+  let t = Scs.setup ~settings ~c ~a ~b ~p ~cone () |> unwrap in
+  rejected "b" (Scs.update t ~b:[| 1.0 |] ());
+  rejected "c" (Scs.update t ~c:[| 1.0 |] ())
+
+(* Setup, solve and warm-started solve with a collection forced at every
+   allocation. Every round must still reach the known solution. *)
+let test_lifetimes () =
+  let p, a, b, c, cone = test_problem () in
+  for _ = 1 to 5 do
+    Gc_stress.with_gc_at_every_allocation (fun () ->
+        let t = Scs.setup ~settings ~c ~a ~b ~p ~cone () |> unwrap in
+        let sol, _ = Scs.solve t () |> unwrap in
+        let warm, info =
+          Scs.solve ~warm_start:true ~prev_sol:sol t () |> unwrap
+        in
+        Alcotest.(check (float 1e-2)) "x[0]" 0.3 sol.x.(0);
+        Alcotest.(check (float 1e-2)) "x[1]" (-0.7) sol.x.(1);
+        Alcotest.(check (float 1e-2)) "warm x[0]" 0.3 warm.x.(0);
+        Alcotest.(check (float 1e-2)) "warm x[1]" (-0.7) warm.x.(1);
+        Alcotest.(check bool) "solved" true (is_solved info))
+  done
+
+(* A second-order cone exercises the optional cone arrays. *)
+let test_lifetimes_soc () =
+  (* minimize t subject to ||(x0, x1)|| <= t, x0 = 3, x1 = 4. Optimum t = 5. *)
+  let a =
+    Csc.of_dense
+    [|
+      [| 1.0; 0.0; 0.0 |];
+      [| 0.0; 1.0; 0.0 |];
+      [| 0.0; 0.0; -1.0 |];
+      [| -1.0; 0.0; 0.0 |];
+      [| 0.0; -1.0; 0.0 |];
+    |]
+  in
+  let b = [| 3.0; 4.0; 0.0; 0.0; 0.0 |] in
+  let c = [| 0.0; 0.0; 1.0 |] in
+  let cone = { empty_cone with z = 2; q = [| 3 |] } in
+  for _ = 1 to 5 do
+    Gc_stress.with_gc_at_every_allocation (fun () ->
+        let t = Scs.setup ~settings ~c ~a ~b ~cone () |> unwrap in
+        let sol, _ = Scs.solve t () |> unwrap in
+        Alcotest.(check (float 1e-2)) "t" 5.0 sol.x.(2))
+  done
+
 let () =
   Alcotest.run "SCS"
     [
@@ -143,4 +207,18 @@ let () =
         ] );
       ( "warm_start",
         [ Alcotest.test_case "reuse solution" `Quick test_warm_start ] );
+      ( "validation",
+        [
+          Alcotest.test_case "setup rejects bad data" `Quick
+            test_setup_rejects_bad_data;
+          Alcotest.test_case "update rejects wrong lengths" `Quick
+            test_update_rejects_wrong_lengths;
+        ] );
+      ( "lifetimes",
+        [
+          Alcotest.test_case "setup, solve, warm solve under GC" `Quick
+            test_lifetimes;
+          Alcotest.test_case "second-order cone under GC" `Quick
+            test_lifetimes_soc;
+        ] );
     ]

@@ -1,0 +1,312 @@
+(** Convex optimization in which the convexity of the objective and of every
+    constraint is checked by the type checker.
+
+    {[
+      let lasso a b lam =
+        let open Cvx in
+        let open Syntax in
+        let x = var ~name:"x" 10 in
+        minimize
+          (sum_squares ((mat a *@ x) - vec b) + (nonneg lam * norm1 x))
+          ~subject_to:[ sum x ==. 1.; x >=. 0. ]
+    ]} *)
+
+module Sparse = Sparse
+module Psd = Psd
+module Cone_program = Cone_program
+module Solver = Solver
+
+(** {1 Expressions} *)
+
+type yes
+type no
+
+type (+'cvx, +'ccv) t
+(** An expression: a vector of some dimension, where a scalar has dimension 1.
+
+    The two parameters record curvature. ['cvx] is [yes] when the expression
+    may be used where a convex one is required, ['ccv] likewise for concave.
+    An affine expression leaves both open. A curvature mistake is a type
+    error: [no] where [yes] was expected. *)
+
+type (+'cvx, +'ccv) expr = ('cvx, 'ccv) t
+(** The same type, for use where [t] names something else. *)
+
+val dim : (_, _) t -> int
+
+val var : ?name:string -> int -> (_, _) t
+(** A new variable of the given dimension. *)
+
+val vec : float array -> (_, _) t
+val const : float -> (_, _) t
+
+val param : string -> int -> (_, _) t
+(** A named placeholder of the given dimension. Its value is given at
+    {!solve}, so a compiled problem can be solved again with new data. *)
+
+val affine : (yes, yes) t -> (_, _) t
+(** Restores the open type of an affine expression. A function parameter or
+    array element has one fixed type, so an affine argument used both as the
+    input of an atom and in a sum with a curved term needs this. *)
+
+(** {2 Families of variables} *)
+
+type (+'cvx, +'ccv) seq
+(** An indexed family of variables, for horizons and scenarios. Its elements
+    keep the open affine type, unlike the elements of an array. *)
+
+val var_seq : ?name:string -> int -> int -> (_, _) seq
+(** [var_seq n dim] is [n] variables of dimension [dim]. *)
+
+val get : ('x, 'v) seq -> int -> ('x, 'v) t
+val length : (_, _) seq -> int
+
+(** {2 Validated constants} *)
+
+module Nonneg : sig
+  type t
+
+  val of_float : float -> t
+  (** @raise Invalid_argument if the value is negative or not finite. *)
+
+  val to_float : t -> float
+end
+
+val nonneg : float -> Nonneg.t
+(** {!Nonneg.of_float}. *)
+
+val psd : float array array -> Psd.t
+(** {!Psd.of_matrix}. *)
+
+type mat
+
+val mat : float array array -> mat
+(** A dense matrix. Every entry is kept, zeros included, so two matrices of
+    the same shape give compiled programs with the same sparsity pattern.
+
+    @raise Invalid_argument on an empty, ragged or non-finite matrix. *)
+
+val sparse : Sparse.Csc.t -> mat
+(** Keeps exactly the stored entries. *)
+
+(** {2 Arithmetic}
+
+    Operands of [add] and [sub] must have the same dimension, or one of them
+    is a scalar and is broadcast. Any other mismatch raises
+    [Invalid_argument] naming both operands. *)
+
+val add : ('x, 'v) t -> ('x, 'v) t -> ('x, 'v) t
+val sub : ('x, 'v) t -> ('v, 'x) t -> ('x, 'v) t
+val neg : ('x, 'v) t -> ('v, 'x) t
+
+val scale : float -> (yes, yes) t -> (_, _) t
+(** Any finite factor, affine expressions only. *)
+
+val scale_nonneg : Nonneg.t -> ('x, 'v) t -> ('x, 'v) t
+val mul : mat -> (yes, yes) t -> (_, _) t
+val dot : float array -> (yes, yes) t -> (_, _) t
+
+val dot_param : (yes, yes) t -> (yes, yes) t -> (_, _) t
+(** [dot_param p x] is [pᵀx] where [p] is built from parameters and constants
+    only. Supported in linear terms of the objective.
+
+    @raise Invalid_argument if [p] contains a variable. *)
+
+val sum : ('x, 'v) t -> ('x, 'v) t
+val index : ('x, 'v) t -> int -> ('x, 'v) t
+val slice : ('x, 'v) t -> pos:int -> len:int -> ('x, 'v) t
+val cumsum : ('x, 'v) t -> ('x, 'v) t
+val concat : ('x, 'v) t list -> ('x, 'v) t
+
+val sum_for : int -> (int -> ('x, 'v) t) -> ('x, 'v) t
+(** [sum_for n f] is [f 0 + ... + f (n-1)]. *)
+
+(** {2 Convex atoms} *)
+
+val abs : (yes, yes) t -> (_, no) t
+(** Elementwise. *)
+
+val pos : (yes, _) t -> (_, no) t
+(** [max x 0], elementwise. *)
+
+val neg_part : (_, yes) t -> (_, no) t
+(** [max (-x) 0], elementwise. *)
+
+val norm1 : (yes, yes) t -> (_, no) t
+val norm2 : (yes, yes) t -> (_, no) t
+val norm_inf : (yes, yes) t -> (_, no) t
+
+val max : (yes, _) t -> (_, no) t
+(** Largest entry. *)
+
+val sum_squares : (yes, yes) t -> (_, no) t
+val quad_form : (yes, yes) t -> Psd.t -> (_, no) t
+
+val quad_over_lin : (yes, yes) t -> (_, yes) t -> (_, no) t
+(** [quad_over_lin x y] is [‖x‖² / y] for a scalar [y > 0]. *)
+
+val exp : (yes, _) t -> (_, no) t
+(** Elementwise. *)
+
+val power : (yes, yes) t -> float -> (_, no) t
+(** [power x p] is [x^p] elementwise for [p ≥ 1], on [x ≥ 0].
+
+    @raise Invalid_argument if [p < 1] or [p] is not finite. *)
+
+val power_abs : (yes, yes) t -> float -> (_, no) t
+(** [power_abs x p] is [|x|^p] elementwise for [p ≥ 1].
+
+    @raise Invalid_argument if [p < 1] or [p] is not finite. *)
+
+val sum_squares_pos : (yes, _) t -> (_, no) t
+(** [Σ max(xᵢ, 0)²]. In the objective it stays a quadratic program. *)
+
+val log_sum_exp : (yes, _) t -> (_, no) t
+(** [log Σ exp xᵢ]. *)
+
+val sum_largest : (yes, _) t -> int -> (_, no) t
+(** [sum_largest x k] is the sum of the [k] largest entries.
+
+    @raise Invalid_argument unless [1 ≤ k ≤ dim x]. *)
+
+(** {2 Concave atoms} *)
+
+val min : (_, yes) t -> (no, _) t
+(** Smallest entry. *)
+
+val sqrt : (_, yes) t -> (no, _) t
+(** Elementwise. *)
+
+val geo_mean : (_, yes) t -> (no, _) t
+(** [(x₁ ⋯ xₙ)^(1/n)] on [x ≥ 0]. *)
+
+val log : (_, yes) t -> (no, _) t
+(** Elementwise. *)
+
+val entr : (yes, yes) t -> (no, _) t
+(** [-x log x], elementwise. *)
+
+(** {1 Problems} *)
+
+module Constraint : sig
+  type t
+
+  val named : string -> t -> t
+  (** The name appears when the problem is printed. *)
+
+  val all : t list -> t
+  (** A group of constraints is a constraint. *)
+end
+
+val le : (yes, _) t -> (_, yes) t -> Constraint.t
+val ge : (_, yes) t -> (yes, _) t -> Constraint.t
+val eq : (yes, yes) t -> (yes, yes) t -> Constraint.t
+
+val for_all : int -> (int -> Constraint.t list) -> Constraint.t
+(** [for_all n f] holds when every constraint in [f 0], ..., [f (n-1)] does. *)
+
+module Problem : sig
+  type t
+end
+
+val minimize : ?subject_to:Constraint.t list -> (yes, _) t -> Problem.t
+val maximize : ?subject_to:Constraint.t list -> (_, yes) t -> Problem.t
+
+val pp : Format.formatter -> Problem.t -> unit
+(** The problem in mathematical notation, using the names given. *)
+
+(** {1 Solving} *)
+
+type error =
+  | Unsupported of string
+      (** The problem cannot be compiled, or the solver lacks a cone it needs. *)
+  | Missing_parameter of string
+  | Invalid_parameter of string
+  | Invalid_warm_start of string
+  | Infeasible
+  | Unbounded
+  | Iteration_limit
+  | Solver_failed of string
+
+val error_to_string : error -> string
+
+module Param : sig
+  type binding
+end
+
+val bind : (_, _) t -> float array -> Param.binding
+(** [bind p values] gives the parameter [p] its value for one solve. Also
+    written [p := values] with {!Syntax} open.
+
+    @raise Invalid_argument
+      if [p] was not made by {!param} or the number of values is not its
+      dimension. *)
+
+(** Operators. Opening this shadows integer arithmetic, comparison, and
+    assignment to references. *)
+module Syntax : sig
+  val ( + ) : ('x, 'v) t -> ('x, 'v) t -> ('x, 'v) t
+  val ( - ) : ('x, 'v) t -> ('v, 'x) t -> ('x, 'v) t
+  val ( ~- ) : ('x, 'v) t -> ('v, 'x) t
+  val ( * ) : Nonneg.t -> ('x, 'v) t -> ('x, 'v) t
+  val ( *. ) : float -> (yes, yes) t -> (_, _) t
+  val ( *@ ) : mat -> (yes, yes) t -> (_, _) t
+  val ( <= ) : (yes, _) t -> (_, yes) t -> Constraint.t
+  val ( >= ) : (_, yes) t -> (yes, _) t -> Constraint.t
+  val ( == ) : (yes, yes) t -> (yes, yes) t -> Constraint.t
+  val ( <=. ) : (yes, _) t -> float -> Constraint.t
+  val ( >=. ) : (_, yes) t -> float -> Constraint.t
+  val ( ==. ) : (yes, yes) t -> float -> Constraint.t
+  val ( .%() ) : ('x, 'v) seq -> int -> ('x, 'v) t
+  val ( := ) : (_, _) t -> float array -> Param.binding
+end
+
+val evaluate : ?params:Param.binding list -> (_, _) t -> float array
+(** The value of an expression that contains no variables.
+
+    @raise Invalid_argument
+      if it contains a variable, or a parameter with no binding. *)
+
+module Compiled : sig
+  type t
+
+  val program : t -> Cone_program.t
+  (** The cone program, with every parameter at zero. *)
+
+  val solver : t -> string
+  (** Name of the solver in use. *)
+end
+
+val compile : solver:Solver.t -> Problem.t -> (Compiled.t, error) result
+(** Canonicalizes the problem and sets up the solver. Done once; {!solve} can
+    then be called many times. *)
+
+module Solution : sig
+  type t
+
+  val value : t -> (_, _) expr -> float array
+  (** The value of an expression at the solution.
+
+      @raise Invalid_argument if it contains a variable the problem lacks. *)
+
+  val objective : t -> float
+
+  val dual : t -> Constraint.t -> float array
+  (** The multiplier of a single constraint, one entry per row, for the
+      problem read as a minimization. Nonnegative for an inequality. Loosening
+      [a <= b] or [a == b] to [a <= b + d] changes the optimal value at rate
+      [-dual].
+
+      @raise Invalid_argument
+        for a group, or a constraint the problem lacks. *)
+
+  val status : t -> Solver.status
+  val solver : t -> string
+end
+
+val solve :
+  ?warm_start:Solution.t ->
+  ?params:Param.binding list ->
+  Compiled.t ->
+  (Solution.t, error) result
+(** Solves with the given parameter values, reusing the solver workspace. *)

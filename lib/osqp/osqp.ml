@@ -1,11 +1,10 @@
 open Ctypes
-open Foreign
 open Result.Syntax
-open Common.Ffi
-open Common.Linalg
+open Cvx.Sparse
 
 type osqp_csc_matix = {
   ptr : Bindings.osqp_csc_matrix structure ptr;
+  pattern : Csc.t;
   _x : float CArray.t;
   _i : int64 CArray.t;
   _p : int64 CArray.t;
@@ -60,7 +59,7 @@ type settings = {
 let default_settings =
   {
     device = 0;
-    verbose = true;
+    verbose = false;
     warm_starting = true;
     scaling = 10;
     polishing = false;
@@ -128,10 +127,10 @@ let status_of_int = function
   | 11 -> Unsolved
   | n -> Unknown n
 
-let floats arr = to_carray ~t:Bindings.osqp_float ~f:Fun.id arr
-let ints arr = to_carray ~t:Bindings.osqp_int ~f:Int64.of_int arr
+let floats arr = Bindings.to_carray ~t:Bindings.osqp_float ~f:Fun.id arr
+let ints arr = Bindings.to_carray ~t:Bindings.osqp_int ~f:Int64.of_int arr
 
-let osqp_of_csc csc =
+let osqp_of_csc (csc : Csc.t) =
   let x, x_ptr = floats csc.values in
   let i, i_ptr = ints csc.row_indices in
   let p, p_ptr = ints csc.col_pointers in
@@ -141,7 +140,7 @@ let osqp_of_csc csc =
       (Int64.of_int (Csc.nnz csc))
       x_ptr i_ptr p_ptr
   in
-  { ptr; _x = x; _i = i; _p = p }
+  { ptr; pattern = csc; _x = x; _i = i; _p = p }
 
 let osqp_int_of_bool b = Int64.of_int (if b then 1 else 0)
 let ospq_int_of_int = Int64.of_int
@@ -193,21 +192,44 @@ let cleanup t =
   Bindings.osqp_csc_matrix_free t.qp.a.ptr;
   Bindings.osqp_settings_free t.settings
 
-let define_qp ~p ~q ~a ~l ~u =
+let invalid fmt = Printf.ksprintf (fun msg -> Error (Invalid_data msg)) fmt
+
+let check_length name ~expected arr =
+  if Array.length arr = expected then Ok ()
+  else
+    invalid "%s: expected length %d, got %d" name expected (Array.length arr)
+
+let check_length_opt name ~expected = function
+  | None -> Ok ()
+  | Some arr -> check_length name ~expected arr
+
+let define_qp ~(p : Csc.t) ~q ~(a : Csc.t) ~l ~u =
   let n = Array.length q in
-  let m = Array.length l in
-  let p =
-    assert_symmetric p |> to_upper_triangular p |> Csc.of_dense |> osqp_of_csc
+  let m = a.nrows in
+  let* () =
+    if p.nrows = n && p.ncols = n then Ok ()
+    else invalid "p: expected %d x %d, got %d x %d" n n p.nrows p.ncols
   in
-  let a = Csc.of_dense a |> osqp_of_csc in
+  let* () =
+    if Csc.is_upper_triangular p then Ok ()
+    else invalid "p: has an entry below the diagonal"
+  in
+  let* () =
+    if a.ncols = n then Ok ()
+    else invalid "a: expected %d columns, got %d" n a.ncols
+  in
+  let* () = check_length "l" ~expected:m l in
+  let* () = check_length "u" ~expected:m u in
+  let p = osqp_of_csc p in
+  let a = osqp_of_csc a in
   let q = floats q |> fst in
   let l = floats l |> fst in
   let u = floats u |> fst in
   Ok { m; n; p; a; q; l; u }
 
 let setup ?(settings = default_settings) ~p ~q ~a ~l ~u () =
-  let settings = configure_settings settings in
   let* qp = define_qp ~p ~q ~a ~l ~u in
+  let settings = configure_settings settings in
   let solver_ptr =
     allocate (ptr Bindings.osqp_solver) (from_voidp Bindings.osqp_solver null)
   in
@@ -224,12 +246,22 @@ let setup ?(settings = default_settings) ~p ~q ~a ~l ~u () =
   end
   else Error (Setup_failed (Int64.to_int exitflag))
 
+(* The finaliser on [t] frees the C workspace. Reading a field of [t] does not
+   keep [t] alive, so without this a collection during the last operation on a
+   solver could free the workspace while C is still using it. *)
+let keeping_alive t f =
+  let result = f () in
+  ignore (Sys.opaque_identity t);
+  result
+
 let extract_solution solver m n =
   let solution = make Bindings.osqp_solution in
   let x_arr = CArray.make double n in
   let y_arr = CArray.make double m in
-  let pic_arr = CArray.make double n in
-  let dic_arr = CArray.make double m in
+  (* The primal infeasibility certificate is a vector of multipliers, so it
+     has one entry per constraint; the dual one has one per variable. *)
+  let pic_arr = CArray.make double m in
+  let dic_arr = CArray.make double n in
   setf solution Bindings.Solution.x (CArray.start x_arr);
   setf solution Bindings.Solution.y (CArray.start y_arr);
   setf solution Bindings.Solution.prim_inf_cert (CArray.start pic_arr);
@@ -238,12 +270,13 @@ let extract_solution solver m n =
   if exitflag = 0L then begin
     let x = Array.init n (fun i -> CArray.get x_arr i) in
     let y = Array.init m (fun i -> CArray.get y_arr i) in
-    ignore (pic_arr, dic_arr);
+    ignore (Sys.opaque_identity (pic_arr, dic_arr));
     Ok { x; y }
   end
   else Error (Solution_failed (Int64.to_int exitflag))
 
 let solve t =
+  keeping_alive t @@ fun () ->
   let exitflag = Bindings.osqp_solve t.solver in
   if exitflag = 0L then begin
     let info = getf !@(t.solver) Bindings.Solver.info in
@@ -259,16 +292,23 @@ let solve t =
   else Error (Solve_failed (Unknown (Int64.to_int exitflag)))
 
 let warm_start t ?x ?y () =
+  keeping_alive t @@ fun () ->
+  let* () = check_length_opt "x" ~expected:t.qp.n x in
+  let* () = check_length_opt "y" ~expected:t.qp.m y in
   let x = Option.map floats x in
   let y = Option.map floats y in
   let exitflag =
     Bindings.osqp_warm_start t.solver (Option.map snd x) (Option.map snd y)
     |> Int64.to_int
   in
-  ignore (x, y);
+  ignore (Sys.opaque_identity (x, y));
   if exitflag = 0 then Ok () else Error (Warm_start_failed exitflag)
 
 let update_vectors t ?q ?l ?u () =
+  keeping_alive t @@ fun () ->
+  let* () = check_length_opt "q" ~expected:t.qp.n q in
+  let* () = check_length_opt "l" ~expected:t.qp.m l in
+  let* () = check_length_opt "u" ~expected:t.qp.m u in
   let floats_opt = Option.map floats in
   let q = floats_opt q in
   let l = floats_opt l in
@@ -277,26 +317,28 @@ let update_vectors t ?q ?l ?u () =
     Bindings.osqp_update_data_vec t.solver (Option.map snd q) (Option.map snd l)
       (Option.map snd u)
   in
-  ignore (q, l, u);
+  ignore (Sys.opaque_identity (q, l, u));
   if exitflag = 0L then Ok ()
   else Error (Update_vectors_failed (Int64.to_int exitflag))
 
 let update_matrices t ?p ?a () =
+  keeping_alive t @@ fun () ->
   let length_or_zero = function
     | Some (ca, _) -> Int64.of_int (CArray.length ca)
     | None -> 0L
   in
-  let px =
-    Option.map
-      (fun p ->
-        to_upper_triangular p |> Csc.of_dense |> fun c -> floats c.values)
-      p
+  let values name (current : osqp_csc_matix) = function
+    | None -> Ok None
+    | Some (m : Csc.t) when Csc.same_pattern m current.pattern ->
+        Ok (Some (floats m.values))
+    | Some _ -> invalid "%s: sparsity pattern differs from the one given at setup" name
   in
-  let ax = Option.map (fun a -> Csc.of_dense a |> fun c -> floats c.values) a in
+  let* px = values "p" t.qp.p p in
+  let* ax = values "a" t.qp.a a in
   let exitflag =
     Bindings.osqp_update_data_mat t.solver (Option.map snd px) None
       (length_or_zero px) (Option.map snd ax) None (length_or_zero ax)
   in
-  ignore (px, ax);
+  ignore (Sys.opaque_identity (px, ax));
   if exitflag = 0L then Ok ()
   else Error (Update_matrices_failed (Int64.to_int exitflag))

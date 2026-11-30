@@ -1,0 +1,29 @@
+; Shared by the tests here and in ../integration.
+(library
+ (name cvx_test_support)
+ (modules atoms typecheck gen)
+ (libraries cvx hegel compiler-libs.common))
+
+(tests
+ (names test_sparse test_psd test_atoms test_dsl)
+ (package cvx)
+ (modules test_sparse test_psd test_atoms test_dsl)
+ (libraries cvx cvx_test_support alcotest hegel))
+
+; What the type checker accepts and rejects, against the built interface.
+(test
+ (name test_typing)
+ (package cvx)
+ (modules test_typing)
+ (libraries cvx_test_support alcotest)
+ (deps
+  (glob_files %{project_root}/lib/cvx/.cvx.objs/byte/*.cmi))
+ (action
+  (run %{test} %{project_root}/lib/cvx/.cvx.objs/byte)))
+
+; Lean-to-OCaml differential test. Needs the Lean oracle, so it is run by
+; formal/verify.sh and is not part of `dune runtest`.
+(executable
+ (name curvature_bridge)
+ (modules curvature_bridge)
+ (libraries cvx_test_support hegel unix))

@@ -1,5 +1,0 @@
-(executable
- (public_name ocvx)
- (name main)
- (libraries ctypes ctypes.foreign)
- (link_flags (-cclib -losqp)))

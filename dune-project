@@ -1,6 +1,6 @@
 (lang dune 3.21)
 
-(name ocvx)
+(name cvx)
 
 (generate_opam_files true)
 
@@ -16,15 +16,43 @@
 (documentation https://url/to/documentation)
 
 (package
- (name ocvx)
- (synopsis "Convex optimization for OCaml with OSQP and SCS solvers")
+ (name cvx)
+ (synopsis "Typed convex optimization for OCaml")
  (description
-  "OCaml bindings to OSQP and SCS quadratic/conic solvers with a high-level DSL for portfolio optimization")
+  "Convex optimization in which the convexity of the objective and of every constraint is checked by the type checker. Pure OCaml; solvers are separate packages.")
  (depends
-  (ocaml (>= 5.0))
+  (ocaml (>= 5.3))
+  (alcotest :with-test)
+  (hegel :with-test))
+ (tags
+  (optimization "convex-optimization")))
+
+(package
+ (name cvx-osqp)
+ (synopsis "OSQP solver for cvx")
+ (description
+  "Bindings to the OSQP quadratic programming solver. Requires OSQP 1.0 installed on the system.")
+ (depends
+  (ocaml (>= 5.3))
+  (cvx (= :version))
   (ctypes (>= 0.20))
   ctypes-foreign
-  (ppx_deriving (>= 5.2))
   (alcotest :with-test))
  (tags
-  (optimization "convex-optimization" "quadratic-programming" portfolio osqp scs)))
+  (optimization "quadratic-programming" osqp)))
+
+(package
+ (name cvx-scs)
+ (synopsis "SCS solver for cvx")
+ (description
+  "Bindings to the SCS conic solver. Requires SCS 3.2 installed on the system.")
+ (depends
+  (ocaml (>= 5.3))
+  (cvx (= :version))
+  (ctypes (>= 0.20))
+  ctypes-foreign
+  (cvx-osqp (and (= :version) :with-test))
+  (alcotest :with-test)
+  (hegel :with-test))
+ (tags
+  (optimization "conic-programming" scs)))

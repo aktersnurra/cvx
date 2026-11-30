@@ -1,0 +1,36 @@
+(copy_files# ../support/gc_stress.ml)
+
+(copy_files# ../support/layout_check.ml)
+
+; The bindings are private to the library, so the layout test compiles its own
+; copy of the same source file.
+(copy_files# ../../lib/scs/bindings.ml)
+
+; MALLOC_PERTURB_ makes glibc overwrite freed memory, so the lifetime stress
+; test (see gc_stress.ml) turns a use-after-free into a wrong answer.
+; MALLOC_CHECK_ with glibc's debugging allocator preloaded aborts on a
+; corrupted heap, so a buffer overflow in C fails the test that caused it.
+; Where that library does not exist the loader warns and the test still runs.
+(test
+ (name test_scs)
+ (package cvx-scs)
+ (modules test_scs gc_stress)
+ (libraries cvx cvx-scs.raw alcotest)
+ (action
+  (setenv
+   MALLOC_PERTURB_
+   165
+   (setenv
+    MALLOC_CHECK_
+    3
+    (setenv
+     LD_PRELOAD
+     libc_malloc_debug.so.0
+     (run %{test}))))))
+
+; Checks the struct definitions in bindings.ml against the installed header.
+(test
+ (name test_layout)
+ (package cvx-scs)
+ (modules test_layout layout_check bindings)
+ (libraries ctypes ctypes.foreign))

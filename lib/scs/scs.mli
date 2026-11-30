@@ -65,12 +65,17 @@ val default_settings : settings
 val setup :
   ?settings:settings ->
   c:float array ->
-  a:float array array ->
+  a:Cvx.Sparse.Csc.t ->
   b:float array ->
-  ?p:float array array ->
+  ?p:Cvx.Sparse.Csc.t ->
   cone:cone ->
   unit ->
   (t, error) result
+(** Sets up [minimize ½xᵀPx + cᵀx subject to Ax + s = b, s ∈ K].
+
+    [p] holds the upper triangle of the symmetric matrix P. Returns
+    [Invalid_data] if the dimensions disagree or [p] has an entry below the
+    diagonal. *)
 
 val solve :
   ?warm_start:bool ->
