@@ -2,7 +2,7 @@
 ; cvx-osqp for its tests. The environment makes glibc abort on a corrupted
 ; heap (see test/osqp/dune).
 (tests
- (names test_solvers_together test_problems test_graph_forms)
+ (names test_solvers_together test_problems test_graph_forms test_matrices)
  (package cvx-scs)
  (libraries cvx cvx-osqp cvx-osqp.raw cvx-scs cvx-scs.raw cvx_test_support
    alcotest hegel)

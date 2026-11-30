@@ -35,6 +35,7 @@ type state = {
   mutable nonneg : (int * row list) list;
   mutable nnonneg : int;
   mutable soc : (int * row list) list;
+  mutable psds : (int * (int * row list)) list;  (* dimension first *)
   mutable exps : (int * row list) list;  (* three rows each *)
   mutable powers : (float * (int * row list)) list;
   mutable p_diag : (int * float * pref option) list;  (* column, weight, times *)
@@ -60,6 +61,18 @@ let builder st : Atom.builder =
     nonneg = add_nonneg st;
     soc = (fun rows -> st.soc <- (st.owner, rows) :: st.soc);
     exp = (fun x y z -> st.exps <- (st.owner, [ x; y; z ]) :: st.exps);
+    psd =
+      (fun n lower ->
+        (* The cone is over the lower triangle with the entries off the
+           diagonal multiplied by sqrt 2. *)
+        let rows = ref [] in
+        for j = n - 1 downto 0 do
+          for i = n - 1 downto j do
+            let r = lower.(Atom.triangle_index n i j) in
+            rows := (if i = j then r else scale_row (Float.sqrt 2.0) r) :: !rows
+          done
+        done;
+        st.psds <- (n, (st.owner, !rows)) :: st.psds);
     power =
       (fun alpha x y z ->
         st.powers <- (alpha, (st.owner, [ x; y; z ])) :: st.powers);
@@ -161,6 +174,7 @@ let compile (problem : Problem.t) : (t, string) result =
         nonneg = [];
         nnonneg = 0;
         soc = [];
+        psds = [];
         exps = [];
         powers = [];
         p_diag = [];
@@ -188,9 +202,10 @@ let compile (problem : Problem.t) : (t, string) result =
     | obj -> (
         let n = st.nvars in
         let soc = List.rev st.soc and exps = List.rev st.exps in
-        let powers = List.rev st.powers in
+        let powers = List.rev st.powers and psds = List.rev st.psds in
         let blocks =
-          List.rev st.zero @ List.rev st.nonneg @ soc @ exps @ List.map snd powers
+          List.rev st.zero @ List.rev st.nonneg @ soc @ List.map snd psds @ exps
+          @ List.map snd powers
         in
         let rows = List.concat_map snd blocks in
         let owners =
@@ -231,6 +246,7 @@ let compile (problem : Problem.t) : (t, string) result =
             zero = st.nzero;
             nonneg = st.nnonneg;
             soc = List.map (fun (_, rows) -> List.length rows) soc;
+            psd = List.map fst psds;
             exp = List.length exps;
             power = List.map fst powers;
           }

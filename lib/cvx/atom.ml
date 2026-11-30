@@ -27,6 +27,9 @@ type t =
   | Sum_squares_pos
   | Log_sum_exp
   | Sum_largest of int
+  (* On the lower triangle of a symmetric n x n matrix, column by column. *)
+  | Lambda_max of int
+  | Log_det of int
 
 let name = function
   | Abs -> "abs"
@@ -50,13 +53,98 @@ let name = function
   | Sum_squares_pos -> "sum_squares_pos"
   | Log_sum_exp -> "log_sum_exp"
   | Sum_largest k -> Printf.sprintf "sum_largest %d" k
+  | Lambda_max _ -> "lambda_max"
+  | Log_det _ -> "log_det"
 
 let elementwise = function
   | Abs | Pos | Neg_part | Sqrt | Exp | Log | Entr | Power _ | Power_abs _ ->
       true
   | Norm1 | Norm2 | Norm_inf | Max | Min | Sum_squares | Quad_form _
-  | Quad_over_lin | Geo_mean | Sum_squares_pos | Log_sum_exp | Sum_largest _ ->
+  | Quad_over_lin | Geo_mean | Sum_squares_pos | Log_sum_exp | Sum_largest _
+  | Lambda_max _ | Log_det _ ->
       false
+
+(* Position of entry (i, j), i >= j, in the lower triangle of an n x n
+   matrix stored column by column. *)
+let triangle_index n i j = (j * n) - (j * (j - 1) / 2) + (i - j)
+
+let symmetric_of_triangle n (v : float array) =
+  Array.init n (fun i ->
+      Array.init n (fun j -> v.(triangle_index n (Int.max i j) (Int.min i j))))
+
+(* Largest eigenvalue of a symmetric matrix, by Jacobi rotations. *)
+let largest_eigenvalue (m : float array array) =
+  let n = Array.length m in
+  let a = Array.map Array.copy m in
+  let off () =
+    let acc = ref 0.0 in
+    for i = 0 to n - 1 do
+      for j = 0 to i - 1 do
+        acc := !acc +. (a.(i).(j) *. a.(i).(j))
+      done
+    done;
+    !acc
+  in
+  let scale = Array.fold_left (Array.fold_left (fun s v -> s +. (v *. v))) 0.0 a in
+  let sweeps = ref 0 in
+  while off () > 1e-30 *. scale && !sweeps < 100 do
+    incr sweeps;
+    for p = 0 to n - 2 do
+      for q = p + 1 to n - 1 do
+        if a.(p).(q) <> 0.0 then begin
+          let theta = (a.(q).(q) -. a.(p).(p)) /. (2.0 *. a.(p).(q)) in
+          let t =
+            (if theta >= 0.0 then 1.0 else -1.0)
+            /. (Float.abs theta +. Float.sqrt ((theta *. theta) +. 1.0))
+          in
+          let c = 1.0 /. Float.sqrt ((t *. t) +. 1.0) in
+          let s = t *. c in
+          for k = 0 to n - 1 do
+            let akp = a.(k).(p) and akq = a.(k).(q) in
+            a.(k).(p) <- (c *. akp) -. (s *. akq);
+            a.(k).(q) <- (s *. akp) +. (c *. akq)
+          done;
+          for k = 0 to n - 1 do
+            let apk = a.(p).(k) and aqk = a.(q).(k) in
+            a.(p).(k) <- (c *. apk) -. (s *. aqk);
+            a.(q).(k) <- (s *. apk) +. (c *. aqk)
+          done
+        end
+      done
+    done
+  done;
+  let top = ref Float.neg_infinity in
+  for i = 0 to n - 1 do
+    top := Float.max !top a.(i).(i)
+  done;
+  !top
+
+(* log det of a symmetric matrix by Cholesky; -infinity unless it is positive
+   definite. *)
+let log_determinant (m : float array array) =
+  let n = Array.length m in
+  let l = Array.make_matrix n n 0.0 in
+  let rec column j acc =
+    if j = n then acc
+    else
+      let d = ref m.(j).(j) in
+      for k = 0 to j - 1 do
+        d := !d -. (l.(j).(k) *. l.(j).(k))
+      done;
+      if not (!d > 0.0) then Float.neg_infinity
+      else begin
+        l.(j).(j) <- Float.sqrt !d;
+        for i = j + 1 to n - 1 do
+          let v = ref m.(i).(j) in
+          for k = 0 to j - 1 do
+            v := !v -. (l.(i).(k) *. l.(j).(k))
+          done;
+          l.(i).(j) <- !v /. l.(j).(j)
+        done;
+        column (j + 1) (acc +. Float.log !d)
+      end
+  in
+  column 0 0.0
 
 let sum = Array.fold_left ( +. ) 0.0
 let sum_sq v = Array.fold_left (fun acc x -> acc +. (x *. x)) 0.0 v
@@ -101,6 +189,8 @@ let eval atom (args : float array list) : float array =
   | Min -> scalar (Array.fold_left Float.min Float.infinity)
   | Sum_squares -> scalar sum_sq
   | Quad_form f -> scalar (fun x -> sum_sq (apply_rows f x))
+  | Lambda_max n -> scalar (fun x -> largest_eigenvalue (symmetric_of_triangle n x))
+  | Log_det n -> scalar (fun x -> log_determinant (symmetric_of_triangle n x))
   | Geo_mean ->
       scalar (fun x ->
           if Array.exists (fun v -> v < 0.0) x then Float.neg_infinity
@@ -121,6 +211,8 @@ type builder = {
   soc : Lin_expr.row list -> unit;
   exp : Lin_expr.row -> Lin_expr.row -> Lin_expr.row -> unit;
   power : float -> Lin_expr.row -> Lin_expr.row -> Lin_expr.row -> unit;
+  psd : int -> Lin_expr.row array -> unit;
+      (* dimension, and the lower triangle column by column *)
 }
 
 open Lin_expr
@@ -252,3 +344,37 @@ let graph b atom (args : Lin_expr.t list) : Lin_expr.t =
       let q = (b.fresh 1).(0) in
       let u = positive_part b (Array.map (fun xi -> sub_row xi q) x) in
       [| add_row (scale_row (float_of_int k) q) (sum_rows (Array.to_list u)) |]
+  | Lambda_max n ->
+      (* t I - X is positive semidefinite *)
+      scalar (fun t ->
+          let m = Array.map neg_row x in
+          for i = 0 to n - 1 do
+            let k = triangle_index n i i in
+            m.(k) <- add_row t m.(k)
+          done;
+          b.psd n m)
+  | Log_det n ->
+      (* With Z lower triangular and D its diagonal, [[X, Z], [Z', D]] is
+         positive semidefinite iff X - Z D^-1 Z' is, and det (Z D^-1 Z') is
+         the product of the diagonal of Z. So log det X >= sum_k log Z_kk,
+         with equality at Z = L diag(L) for the Cholesky factor L of X. *)
+      let z = b.fresh (Array.length x) in
+      let m = Array.make ((2 * n) * ((2 * n) + 1) / 2) zero_row in
+      for j = 0 to n - 1 do
+        for i = j to n - 1 do
+          m.(triangle_index (2 * n) i j) <- x.(triangle_index n i j)
+        done
+      done;
+      for k = 0 to n - 1 do
+        for j = k to n - 1 do
+          (* Z'_(k, j) = Z_(j, k) sits at row n + k, column j. *)
+          m.(triangle_index (2 * n) (n + k) j) <- z.(triangle_index n j k)
+        done;
+        m.(triangle_index (2 * n) (n + k) (n + k)) <- z.(triangle_index n k k)
+      done;
+      b.psd (2 * n) m;
+      let u = b.fresh n in
+      for k = 0 to n - 1 do
+        b.exp u.(k) one z.(triangle_index n k k)
+      done;
+      [| sum_rows (Array.to_list u) |]

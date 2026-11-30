@@ -6,8 +6,10 @@ Convex optimization for OCaml. Native bindings to [OSQP](https://osqp.org) and [
 
 - **cvx** — the typed DSL, canonicalization and the solver interface ✓
 - **cvx-osqp** — OSQP: linear and quadratic programs ✓
-- **cvx-scs** — SCS: also second-order, exponential and power cones ✓
-- Matrix variables and the semidefinite cone — not yet
+- **cvx-scs** — SCS: also second-order, semidefinite, exponential and power
+  cones ✓
+- Symmetric matrix variables and the semidefinite cone (`Cvx.Sym`,
+  `lambda_max`, `log_det`), solved by SCS
 
 ## Writing a problem
 

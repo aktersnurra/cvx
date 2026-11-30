@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Symmetric matrices and the semidefinite cone (milestone 9)
+
+- `Cvx.Sym`: symmetric matrix variables, constants and matrices built from
+  scalar expressions; `add`, `sub`, `neg`, `scale`, `get`, `diag`, `trace`,
+  `entries`, `dot`; the constraint `Sym.psd`.
+- `Cvx.lambda_max` (convex) and `Cvx.log_det` (concave).
+- `Solution.sym` reads a matrix at the solution.
+- `Cone_program.cones` has `psd`, between the second-order and exponential
+  cones. The SCS adapter passes it on; OSQP refuses such a program.
+
 ### Parameters in the matrices, infeasibility certificates
 
 - `Cvx.dot_param` works in constraints and inside atoms: the parameter lands

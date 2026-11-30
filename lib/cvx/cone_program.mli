@@ -3,12 +3,17 @@
     {v minimize ½xᵀPx + qᵀx  subject to  Ax + s = b,  s ∈ K v} *)
 
 (** [K] as a product of cones. Rows of [A] come in this order: zero,
-    nonnegative, second-order, exponential, power. *)
+    nonnegative, second-order, semidefinite, exponential, power. *)
 type cones = {
   zero : int;  (** rows with [s = 0] *)
   nonneg : int;  (** rows with [s ≥ 0] *)
   soc : int list;
       (** dimension of each second-order cone [(t, x)] with [‖x‖₂ ≤ t] *)
+  psd : int list;
+      (** dimension [n] of each cone of symmetric positive semidefinite
+          [n × n] matrices. A matrix takes [n(n+1)/2] rows: its lower
+          triangle, column by column, with the entries off the diagonal
+          multiplied by [√2]. *)
   exp : int;
       (** number of exponential cones [(x, y, z)] with [y·exp(x/y) ≤ z],
           [y > 0]; three rows each *)
@@ -37,6 +42,9 @@ val create :
 (** @raise Invalid_argument
       if the dimensions disagree, [p] has an entry below the diagonal, or the
       cones do not cover exactly the rows of [a]. *)
+
+val triangle : int -> int
+(** [n(n+1)/2], the number of rows a semidefinite cone of dimension [n] takes. *)
 
 val rows : cones -> int
 val num_vars : t -> int

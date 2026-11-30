@@ -4,17 +4,20 @@ type cones = {
   zero : int;
   nonneg : int;
   soc : int list;
+  psd : int list;
   exp : int;
   power : float list;
 }
 
 type t = { p : Csc.t; q : float array; a : Csc.t; b : float array; cones : cones }
 
-let no_cones = { zero = 0; nonneg = 0; soc = []; exp = 0; power = [] }
+let no_cones = { zero = 0; nonneg = 0; soc = []; psd = []; exp = 0; power = [] }
+let triangle n = n * (n + 1) / 2
 
 let rows c =
   c.zero + c.nonneg
   + List.fold_left ( + ) 0 c.soc
+  + List.fold_left (fun acc n -> acc + triangle n) 0 c.psd
   + (3 * c.exp)
   + (3 * List.length c.power)
 
@@ -30,6 +33,8 @@ let create ~p ~q ~a ~b ~cones =
     fail "negative cone size";
   if List.exists (fun d -> d < 1) cones.soc then
     fail "second-order cone of dimension below 1";
+  if List.exists (fun d -> d < 1) cones.psd then
+    fail "semidefinite cone of dimension below 1";
   if List.exists (fun alpha -> not (alpha > 0.0 && alpha < 1.0 || alpha = 1.0)) cones.power
   then fail "power cone exponent outside (0, 1]";
   if rows cones <> m then
@@ -38,4 +43,5 @@ let create ~p ~q ~a ~b ~cones =
 
 let num_vars t = Array.length t.q
 let num_rows t = Array.length t.b
-let is_qp t = t.cones.soc = [] && t.cones.exp = 0 && t.cones.power = []
+let is_qp t =
+  t.cones.soc = [] && t.cones.psd = [] && t.cones.exp = 0 && t.cones.power = []

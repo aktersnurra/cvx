@@ -150,6 +150,100 @@ let sum_largest (e : Expr.t) k =
     fail "sum_largest: %d entries of %s" k (Expr.describe e);
   atom (Sum_largest k) e
 
+module Sym0 = struct
+  (* The lower triangle, column by column. *)
+  type t = { n : int; lower : Expr.t }
+
+  let index = Atom.triangle_index
+  let dim t = t.n
+
+  let var ?name n =
+    if n < 1 then fail "Sym.var: dimension %d" n;
+    { n; lower = Expr.var ?name (Cone_program.triangle n) }
+
+  let const m =
+    let n = Array.length m in
+    if n = 0 || Array.exists (fun row -> Array.length row <> n) m then
+      fail "Sym.const: the matrix is not square";
+    let scale = Array.fold_left (Array.fold_left (fun s v -> Float.max s (Float.abs v))) 0.0 m in
+    for i = 0 to n - 1 do
+      for j = 0 to i - 1 do
+        if not (Float.abs (m.(i).(j) -. m.(j).(i)) <= 1e-12 *. scale) then
+          fail "Sym.const: entries (%d, %d) and (%d, %d) differ" i j j i
+      done
+    done;
+    let lower = Array.make (Cone_program.triangle n) 0.0 in
+    for j = 0 to n - 1 do
+      for i = j to n - 1 do
+        lower.(index n i j) <- m.(i).(j)
+      done
+    done;
+    { n; lower = Expr.const lower }
+
+  let init n f =
+    if n < 1 then fail "Sym.init: dimension %d" n;
+    let entries = ref [] in
+    for j = n - 1 downto 0 do
+      for i = n - 1 downto j do
+        let (e : Expr.t) = f i j in
+        if e.dim <> 1 then
+          fail "Sym.init: entry (%d, %d), %s, is not a scalar" i j (Expr.describe e);
+        entries := e :: !entries
+      done
+    done;
+    { n; lower = Expr.concat !entries }
+
+  let same op a b =
+    if a.n <> b.n then
+      fail "Sym.%s: a %d x %d matrix and a %d x %d matrix" op a.n a.n b.n b.n
+
+  let add a b =
+    same "add" a b;
+    { a with lower = Expr.add a.lower b.lower }
+
+  let sub a b =
+    same "sub" a b;
+    { a with lower = Expr.sub a.lower b.lower }
+
+  let neg a = { a with lower = Expr.neg a.lower }
+  let scale k a = { a with lower = Expr.scale k a.lower }
+
+  let get t i j =
+    if i < 0 || j < 0 || i >= t.n || j >= t.n then
+      fail "Sym.get: (%d, %d) is outside a %d x %d matrix" i j t.n t.n;
+    Expr.index t.lower (index t.n (Int.max i j) (Int.min i j))
+
+  let linear t name rows =
+    Expr.mul_rows ~name ~ncols:(Cone_program.triangle t.n) rows t.lower
+
+  let diag t = linear t "diag" (Array.init t.n (fun i -> [ (index t.n i i, 1.0) ]))
+  let trace t = linear t "tr" [| List.init t.n (fun i -> (index t.n i i, 1.0)) |]
+
+  let entries t =
+    linear t "vec"
+      (Array.init (t.n * t.n) (fun k ->
+           let i = k / t.n and j = k mod t.n in
+           [ (index t.n (Int.max i j) (Int.min i j), 1.0) ]))
+
+  let dot c t =
+    if Array.length c <> t.n || Array.exists (fun row -> Array.length row <> t.n) c
+    then fail "Sym.dot: the matrix is not %d x %d" t.n t.n;
+    let row = ref [] in
+    for j = t.n - 1 downto 0 do
+      for i = t.n - 1 downto j do
+        let coeff = if i = j then c.(i).(i) else c.(i).(j) +. c.(j).(i) in
+        if not (Float.is_finite coeff) then fail "Sym.dot: an entry is not finite";
+        row := (index t.n i j, coeff) :: !row
+      done
+    done;
+    linear t "tr C" [| !row |]
+
+  let to_matrix t lower = Atom.symmetric_of_triangle t.n lower
+end
+
+let lambda_max (m : Sym0.t) = atom (Lambda_max m.n) m.lower
+let log_det (m : Sym0.t) = atom (Log_det m.n) m.lower
+
 module Constraint = struct
   type t = Problem.constr
 
@@ -170,6 +264,13 @@ let ge lhs rhs = le rhs lhs
 let eq lhs rhs : Constraint.t =
   let lhs, rhs = Expr.conform "==" lhs rhs in
   Eq { id = Expr.fresh_id (); name = None; lhs; rhs }
+
+(* X is positive semidefinite iff the largest eigenvalue of -X is at most 0. *)
+module Sym = struct
+  include Sym0
+
+  let psd m = le (lambda_max (neg m)) (Expr.const [| 0.0 |])
+end
 
 let for_all n f : Constraint.t = All (List.concat (List.init n f))
 
@@ -270,6 +371,7 @@ let compile ~solver:((module S) : Solver.t) problem =
             (fun (name, n) -> if n > 0 then Some name else None)
             [
               ("second-order", List.length c.soc);
+              ("semidefinite", List.length c.psd);
               ("exponential", c.exp);
               ("power", List.length c.power);
             ]
@@ -310,6 +412,7 @@ module Solution = struct
         | Some values -> values
         | None -> fail "Solution.value: parameter %s has no value" p.name)
 
+  let sym t (m : Sym.t) = Sym.to_matrix m (value t m.lower)
   let objective t = (value t t.problem.objective).(0)
 
   let dual t (c : Constraint.t) =

@@ -24,6 +24,10 @@ let accepted =
     ("convex of convex increasing", "minimize (exp (norm1 x))");
     ("concave of concave increasing", "maximize (log (sqrt y))");
     ("nonneg scaling of a curved term", "minimize (scale_nonneg (nonneg 2.) (norm1 x))");
+    ("minimize the largest eigenvalue", "minimize (lambda_max (Sym.var 2))");
+    ("maximize log det", "maximize (log_det (Sym.var 2))");
+    ("log det minus a trace", "maximize (sub (log_det (Sym.var 2)) (Sym.trace (Sym.var 2)))");
+    ("semidefinite constraint", "minimize (Sym.trace (Sym.var 2)) ~subject_to:[ Sym.psd (Sym.var 2) ]");
     ("nonneg parameter on a convex term", "minimize (scale_nonneg (Nonneg.param \"g\") (norm1 x))");
     ("nonneg parameter on a concave term", "maximize (scale_nonneg (Nonneg.param \"g\") (sqrt x))");
     ("family elements stay polymorphic",
@@ -83,6 +87,10 @@ let rejected =
     ("exp of a concave expression", "exp (log y)");
     ("float scaling of a curved term", "scale 2. (norm1 x)");
     ("matrix times a curved term", "mul (mat [| [| 1. |] |]) (norm1 x)");
+    ("maximize the largest eigenvalue", "maximize (lambda_max (Sym.var 2))");
+    ("minimize log det", "minimize (log_det (Sym.var 2))");
+    ("log det plus a largest eigenvalue", "add (log_det (Sym.var 2)) (lambda_max (Sym.var 2))");
+    ("matrix where a vector is expected", "norm2 (Sym.var 2)");
     ("float where nonneg is required", "scale_nonneg 2. (norm1 x)");
     ("nonneg parameter does not flip curvature", "maximize (scale_nonneg (Nonneg.param \"g\") (norm1 x))");
     ("plain parameter where nonneg is required", "scale_nonneg (param \"g\" 1) (norm1 x)");

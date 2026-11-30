@@ -228,6 +228,53 @@ val maximize : ?subject_to:Constraint.t list -> (_, yes) t -> Problem.t
 val pp : Format.formatter -> Problem.t -> unit
 (** The problem in mathematical notation, using the names given. *)
 
+(** {1 Symmetric matrices}
+
+    Solved by the semidefinite cone, which OSQP does not have. *)
+
+(** A symmetric matrix whose entries are affine expressions. *)
+module Sym : sig
+  type ('cvx, 'ccv) expr := ('cvx, 'ccv) t
+  type t
+
+  val var : ?name:string -> int -> t
+  (** [var n] is an [n × n] symmetric matrix variable. *)
+
+  val const : float array array -> t
+  (** @raise Invalid_argument if the matrix is not square and symmetric. *)
+
+  val init : int -> (int -> int -> (yes, yes) expr) -> t
+  (** [init n f] has the scalar [f i j] at row [i], column [j], and at its
+      mirror image. [f] is called only for [i ≥ j]. *)
+
+  val dim : t -> int
+  val add : t -> t -> t
+  val sub : t -> t -> t
+  val neg : t -> t
+  val scale : float -> t -> t
+
+  val get : t -> int -> int -> (_, _) expr
+  val diag : t -> (_, _) expr
+  val trace : t -> (_, _) expr
+
+  val entries : t -> (_, _) expr
+  (** All [n²] entries, row by row. [sum_squares (entries x)] is the squared
+      Frobenius norm. *)
+
+  val dot : float array array -> t -> (_, _) expr
+  (** [dot c x] is [tr(cᵀx)], the sum of [c.(i).(j) * x.(i).(j)]. *)
+
+  val psd : t -> Constraint.t
+  (** The matrix is positive semidefinite. *)
+end
+
+val lambda_max : Sym.t -> (yes, no) t
+(** The largest eigenvalue. Convex. *)
+
+val log_det : Sym.t -> (no, yes) t
+(** The logarithm of the determinant, on positive definite matrices.
+    Concave. *)
+
 (** {1 Solving} *)
 
 type error =
@@ -301,6 +348,9 @@ module Solution : sig
   (** The value of an expression at the solution.
 
       @raise Invalid_argument if it contains a variable the problem lacks. *)
+
+  val sym : t -> Sym.t -> float array array
+  (** The value of a symmetric matrix at the solution. *)
 
   val objective : t -> float
 
