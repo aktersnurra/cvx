@@ -1,5 +1,9 @@
 type status = Optimal | Optimal_inaccurate
-type failure = Infeasible | Unbounded | Iteration_limit | Failed of string
+type failure =
+  | Infeasible of float array option
+  | Unbounded
+  | Iteration_limit
+  | Failed of string
 type raw = { x : float array; y : float array; status : status }
 
 module type S = sig
@@ -11,7 +15,13 @@ module type S = sig
   val used : t -> string
 
   val update :
-    t -> ?q:float array -> ?b:float array -> unit -> (unit, string) result
+    t ->
+    ?p:Sparse.Csc.t ->
+    ?q:float array ->
+    ?a:Sparse.Csc.t ->
+    ?b:float array ->
+    unit ->
+    (unit, string) result
 
   val solve : ?warm_start:raw -> t -> (raw, failure) result
 end
@@ -37,6 +47,7 @@ let first_supported (solvers : t list) : t =
           Result.map (fun w -> Instance ((module M), w)) (M.setup program)
 
     let used (Instance ((module M), w)) = M.used w
-    let update (Instance ((module M), w)) ?q ?b () = M.update w ?q ?b ()
+    let update (Instance ((module M), w)) ?p ?q ?a ?b () =
+      M.update w ?p ?q ?a ?b ()
     let solve ?warm_start (Instance ((module M), w)) = M.solve ?warm_start w
   end)

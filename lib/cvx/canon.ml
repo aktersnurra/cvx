@@ -5,12 +5,21 @@ open Lin_expr
 
 type t = {
   program : Cone_program.t;  (* with every parameter at zero *)
-  q_params : (int * pref * float) list;  (* q.(i) += c * p *)
-  b_params : (int * pref * float) list;  (* b.(i) += c * p *)
+  (* (i, p, c): entry i of the vector, or stored value i of the matrix, gets
+     c * p added. *)
+  p_params : (int * pref * float) list;
+  q_params : (int * pref * float) list;
+  a_params : (int * pref * float) list;
+  b_params : (int * pref * float) list;
   vars : (Expr.var * int) list;  (* user variable, first column *)
   params : Expr.param list;
   duals : (int * (int * int)) list;  (* constraint id, first row, rows *)
+  owners : int array;
+      (* per row, the id of the constraint it came from, atoms included;
+         [objective_owner] for a row that came from the objective *)
 }
+
+let objective_owner = 0
 
 exception Unsupported of string
 
@@ -19,14 +28,16 @@ type kind = Zero | Nonneg
 type state = {
   offsets : (int, int) Hashtbl.t;
   mutable nvars : int;
-  mutable zero : row list;  (* reversed *)
+  mutable owner : int;  (* of the rows being added *)
+  (* Blocks of rows with their owner, reversed. *)
+  mutable zero : (int * row list) list;
   mutable nzero : int;
-  mutable nonneg : row list;  (* reversed *)
+  mutable nonneg : (int * row list) list;
   mutable nnonneg : int;
-  mutable soc : row list list;  (* reversed *)
-  mutable exps : row list list;  (* reversed, three rows each *)
-  mutable powers : (float * row list) list;  (* reversed *)
-  mutable p_diag : (int * float) list;
+  mutable soc : (int * row list) list;
+  mutable exps : (int * row list) list;  (* three rows each *)
+  mutable powers : (float * (int * row list)) list;
+  mutable p_diag : (int * float * pref option) list;  (* column, weight, times *)
   mutable duals : (int * kind * int * int) list;
 }
 
@@ -36,20 +47,22 @@ let fresh st dim =
   Lin_expr.of_var ~offset ~dim
 
 let add_zero st row =
-  st.zero <- row :: st.zero;
+  st.zero <- (st.owner, [ row ]) :: st.zero;
   st.nzero <- st.nzero + 1
 
 let add_nonneg st row =
-  st.nonneg <- row :: st.nonneg;
+  st.nonneg <- (st.owner, [ row ]) :: st.nonneg;
   st.nnonneg <- st.nnonneg + 1
 
 let builder st : Atom.builder =
   {
     fresh = fresh st;
     nonneg = add_nonneg st;
-    soc = (fun rows -> st.soc <- rows :: st.soc);
-    exp = (fun x y z -> st.exps <- [ x; y; z ] :: st.exps);
-    power = (fun alpha x y z -> st.powers <- (alpha, [ x; y; z ]) :: st.powers);
+    soc = (fun rows -> st.soc <- (st.owner, rows) :: st.soc);
+    exp = (fun x y z -> st.exps <- (st.owner, [ x; y; z ]) :: st.exps);
+    power =
+      (fun alpha x y z ->
+        st.powers <- (alpha, (st.owner, [ x; y; z ])) :: st.powers);
   }
 
 let rec lin st (e : Expr.t) : Lin_expr.t =
@@ -60,6 +73,9 @@ let rec lin st (e : Expr.t) : Lin_expr.t =
   | Add (a, b) -> Lin_expr.add (lin st a) (lin st b)
   | Neg a -> Lin_expr.neg (lin st a)
   | Scale (k, a) -> Lin_expr.scale k (lin st a)
+  | Scale_param (p, a) -> (
+      try Array.map (scale_param_row { param = p.id; index = 0 }) (lin st a)
+      with Lin_expr.Not_affine msg -> raise (Unsupported msg))
   | Linear (l, a) -> Lin_expr.apply l.rows (lin st a)
   | Concat es -> Array.concat (List.map (lin st) es)
   | Dot_param (p, x) -> (
@@ -67,38 +83,49 @@ let rec lin st (e : Expr.t) : Lin_expr.t =
       with Lin_expr.Not_affine msg -> raise (Unsupported msg))
   | Atom (atom, args) -> Atom.graph (builder st) atom (List.map (lin st) args)
 
-(* weight * |z|^2 in the objective: new columns y with y = z, and 2 * weight
-   on the diagonal of P at y. This keeps P diagonal and the problem a QP. *)
-let quadratic st ~weight (z : Lin_expr.t) =
+(* weight * |z|^2 in the objective, times the parameter [by] if given: new
+   columns y with y = z, and 2 * weight on the diagonal of P at y. This keeps
+   P diagonal and the problem a QP. *)
+let quadratic st ~weight ~by (z : Lin_expr.t) =
   let y = fresh st (Array.length z) in
   Array.iteri
     (fun i zi ->
       add_zero st (sub_row y.(i) zi);
       match y.(i).vars with
-      | [ (col, _) ] -> st.p_diag <- (col, 2.0 *. weight) :: st.p_diag
+      | [ (col, _) ] -> st.p_diag <- (col, 2.0 *. weight, by) :: st.p_diag
       | _ -> assert false)
     z
 
-(* The objective, scaled by [weight], as one affine row. Squared terms
-   reachable through sums and positive scalings go to P; everything else goes
-   through its graph form. *)
-let rec objective st ~weight (e : Expr.t) : row =
+(* The objective, scaled by [weight] and by the nonnegative parameter [by] if
+   given, as one affine row. Squared terms reachable through sums and
+   nonnegative scalings go to P; everything else goes through its graph
+   form. *)
+let rec objective st ~weight ~by (e : Expr.t) : row =
   match e.node with
-  | Add (a, b) -> add_row (objective st ~weight a) (objective st ~weight b)
-  | Neg a -> objective st ~weight:(-.weight) a
-  | Scale (k, a) -> objective st ~weight:(weight *. k) a
-  | Atom (Sum_squares, [ x ]) when weight > 0.0 ->
-      quadratic st ~weight (lin st x);
+  | Add (a, b) -> add_row (objective st ~weight ~by a) (objective st ~weight ~by b)
+  | Neg a -> objective st ~weight:(-.weight) ~by a
+  | Scale (k, a) -> objective st ~weight:(weight *. k) ~by a
+  | Scale_param (p, a) when by = None ->
+      objective st ~weight ~by:(Some { param = p.id; index = 0 }) a
+  | Atom (Sum_squares, [ x ]) when weight >= 0.0 ->
+      quadratic st ~weight ~by (lin st x);
       zero_row
-  | Atom (Quad_form f, [ x ]) when weight > 0.0 ->
-      quadratic st ~weight (Lin_expr.apply f (lin st x));
+  | Atom (Quad_form f, [ x ]) when weight >= 0.0 ->
+      quadratic st ~weight ~by (Lin_expr.apply f (lin st x));
       zero_row
-  | Atom (Sum_squares_pos, [ x ]) when weight > 0.0 ->
-      quadratic st ~weight (Atom.positive_part (builder st) (lin st x));
+  | Atom (Sum_squares_pos, [ x ]) when weight >= 0.0 ->
+      quadratic st ~weight ~by (Atom.positive_part (builder st) (lin st x));
       zero_row
-  | _ -> scale_row weight (lin st e).(0)
+  | _ -> (
+      let row = scale_row weight (lin st e).(0) in
+      match by with
+      | None -> row
+      | Some p -> (
+          try scale_param_row p row
+          with Lin_expr.Not_affine msg -> raise (Unsupported msg)))
 
 let constrain st (c : Problem.constr) =
+  (match c with Le { id; _ } | Eq { id; _ } -> st.owner <- id | All _ -> ());
   match c with
   | Le { id; lhs; rhs; _ } ->
       let rows = Lin_expr.add (lin st rhs) (Lin_expr.neg (lin st lhs)) in
@@ -109,6 +136,13 @@ let constrain st (c : Problem.constr) =
       st.duals <- (id, Zero, st.nzero, Array.length rows) :: st.duals;
       Array.iter (add_zero st) rows
   | All _ -> assert false
+
+(* Index into [m.values] of the entry stored at (row, col). *)
+let position (m : Csc.t) ~row ~col =
+  let rec find k =
+    if m.row_indices.(k) = row then k else find (k + 1)
+  in
+  find m.col_pointers.(col)
 
 let compile (problem : Problem.t) : (t, string) result =
   if problem.objective.dim <> 1 then
@@ -121,6 +155,7 @@ let compile (problem : Problem.t) : (t, string) result =
       {
         offsets = Hashtbl.create 16;
         nvars = 0;
+        owner = objective_owner;
         zero = [];
         nzero = 0;
         nonneg = [];
@@ -145,7 +180,7 @@ let compile (problem : Problem.t) : (t, string) result =
       let weight =
         match problem.sense with Minimize -> 1.0 | Maximize -> -1.0
       in
-      let obj = objective st ~weight problem.objective in
+      let obj = objective st ~weight ~by:None problem.objective in
       List.iter (constrain st) (List.concat_map Problem.flatten problem.constraints);
       obj
     with
@@ -154,71 +189,102 @@ let compile (problem : Problem.t) : (t, string) result =
         let n = st.nvars in
         let soc = List.rev st.soc and exps = List.rev st.exps in
         let powers = List.rev st.powers in
-        let rows =
-          List.rev st.zero @ List.rev st.nonneg @ List.concat soc
-          @ List.concat exps
-          @ List.concat_map snd powers
+        let blocks =
+          List.rev st.zero @ List.rev st.nonneg @ soc @ exps @ List.map snd powers
+        in
+        let rows = List.concat_map snd blocks in
+        let owners =
+          Array.of_list
+            (List.concat_map
+               (fun (owner, rows) -> List.map (fun _ -> owner) rows)
+               blocks)
         in
         let m = List.length rows in
         let b = Array.make m 0.0 in
-        let a_entries = ref [] and b_params = ref [] in
-        let in_constraint = ref false in
+        let a_entries = ref [] and a_at = ref [] and b_params = ref [] in
         List.iteri
           (fun i (r : row) ->
-            if r.pvars <> [] then in_constraint := true;
             (* The row says s = r(x); in Ax + s = b form, A = -coefficients. *)
             List.iter (fun (j, c) -> a_entries := (i, j, -.c) :: !a_entries) r.vars;
+            List.iter
+              (fun (j, p, c) ->
+                a_entries := (i, j, 0.0) :: !a_entries;
+                a_at := ((i, j), p, -.c) :: !a_at)
+              r.pvars;
             b.(i) <- r.const;
             List.iter (fun (p, c) -> b_params := (i, p, c) :: !b_params) r.pconst)
           rows;
-        if !in_constraint then
-          Error
-            "a parameter multiplies a variable inside a constraint or an \
-             atom; parameters may multiply variables only in linear terms of \
-             the objective"
-        else
-          let q = Array.make n 0.0 in
-          List.iter (fun (j, c) -> q.(j) <- q.(j) +. c) obj.vars;
-          let cones : Cone_program.cones =
-            {
-              zero = st.nzero;
-              nonneg = st.nnonneg;
-              soc = List.map List.length soc;
-              exp = List.length exps;
-              power = List.map fst powers;
-            }
-          in
-          match
-            Cone_program.create
-              ~p:(Csc.of_triplets ~nrows:n ~ncols:n
-                    (List.map (fun (j, w) -> (j, j, w)) st.p_diag))
-              ~q
-              ~a:(Csc.of_triplets ~nrows:m ~ncols:n !a_entries)
-              ~b ~cones
-          with
-          | exception Invalid_argument msg -> Error msg
-          | program ->
-              let first_row = function
-                | Zero -> 0
-                | Nonneg -> st.nzero
-              in
-              Ok
-                {
-                  program;
-                  q_params = obj.pvars;
-                  b_params = !b_params;
-                  vars;
-                  params;
-                  duals =
-                    List.map
-                      (fun (id, kind, start, len) ->
-                        (id, (first_row kind + start, len)))
-                      st.duals;
-                })
+        let q = Array.make n 0.0 in
+        List.iter (fun (j, c) -> q.(j) <- q.(j) +. c) obj.vars;
+        let p_entries =
+          List.map
+            (fun (j, w, by) -> (j, j, if by = None then w else 0.0))
+            st.p_diag
+        in
+        let p_at =
+          List.filter_map
+            (fun (j, w, by) -> Option.map (fun p -> ((j, j), p, w)) by)
+            st.p_diag
+        in
+        let cones : Cone_program.cones =
+          {
+            zero = st.nzero;
+            nonneg = st.nnonneg;
+            soc = List.map (fun (_, rows) -> List.length rows) soc;
+            exp = List.length exps;
+            power = List.map fst powers;
+          }
+        in
+        match
+          Cone_program.create
+            ~p:(Csc.of_triplets ~nrows:n ~ncols:n p_entries)
+            ~q
+            ~a:(Csc.of_triplets ~nrows:m ~ncols:n !a_entries)
+            ~b ~cones
+        with
+        | exception Invalid_argument msg -> Error msg
+        | program ->
+            let first_row = function Zero -> 0 | Nonneg -> st.nzero in
+            let stored matrix =
+              List.map (fun ((i, j), p, c) -> (position matrix ~row:i ~col:j, p, c))
+            in
+            Ok
+              {
+                program;
+                p_params = stored program.p p_at;
+                q_params = obj.pvars;
+                a_params = stored program.a !a_at;
+                b_params = !b_params;
+                vars;
+                params;
+                duals =
+                  List.map
+                    (fun (id, kind, start, len) ->
+                      (id, (first_row kind + start, len)))
+                    st.duals;
+                owners;
+              })
 
-(* q and b for given parameter values. *)
-let vectors t ~(param : pref -> float) =
-  let q = Array.copy t.program.q and b = Array.copy t.program.b in
-  List.iter (fun (i, p, c) -> q.(i) <- q.(i) +. (c *. param p)) t.q_params;
-  List.iter (fun (i, p, c) -> b.(i) <- b.(i) +. (c *. param p)) t.b_params;
-  (q, b)
+type data = {
+  p : Csc.t option;  (* None when no parameter sits in the matrix *)
+  q : float array;
+  a : Csc.t option;
+  b : float array;
+}
+
+(* The program's data for given parameter values. *)
+let data t ~(param : pref -> float) : data =
+  let vector base at =
+    let v = Array.copy base in
+    List.iter (fun (i, p, c) -> v.(i) <- v.(i) +. (c *. param p)) at;
+    v
+  in
+  let matrix (base : Csc.t) at =
+    if at = [] then None else Some { base with values = vector base.values at }
+  in
+  {
+    p = matrix t.program.p t.p_params;
+    q = vector t.program.q t.q_params;
+    a = matrix t.program.a t.a_params;
+    b = vector t.program.b t.b_params;
+  }

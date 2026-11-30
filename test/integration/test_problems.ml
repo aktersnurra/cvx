@@ -220,13 +220,63 @@ let test_parameter_in_objective () =
         [ [| 0.1; 0.2; 0.3 |]; [| 3.0; 0.0; -1.0 |]; [| 0.0; 0.0; 0.0 |] ])
     both
 
+(* A parameter that multiplies a variable in a constraint lands in A.
+   Minimizing |w|^2 subject to mu'w >= 1 gives w = mu / |mu|^2. *)
 let test_parameter_in_constraint_matrix () =
   let open Cvx in
   let open Syntax in
   let w = var 2 and mu = param "mu" 2 in
-  match compile ~solver:scs (minimize (sum_squares w) ~subject_to:[ dot_param mu w >=. 1. ]) with
-  | Error (Unsupported _) -> ()
-  | _ -> Alcotest.fail "expected Unsupported"
+  let problem = minimize (sum_squares w) ~subject_to:[ dot_param mu w >=. 1. ] in
+  List.iter
+    (fun (name, solver) ->
+      let compiled = compile ~solver problem |> ok in
+      let previous = ref None in
+      List.iter
+        (fun (m : float array) ->
+          let sol = solve ?warm_start:previous.contents ~params:[ bind mu m ] compiled |> ok in
+          previous.contents <- Some sol;
+          let expected = Stdlib.(Array.map (fun v -> v /. ((m.(0) *. m.(0)) +. (m.(1) *. m.(1)))) m) in
+          close_arr name expected (Solution.value sol w))
+        [ [| 1.0; 1.0 |]; [| 3.0; -4.0 |]; [| 0.0; 2.0 |]; [| 1.0; 1.0 |] ])
+    both
+
+(* A nonnegative parameter on a squared term lands in P. Maximizing
+   mu'w - gamma |w|^2 gives w = mu / (2 gamma). *)
+let test_nonneg_parameter_in_objective () =
+  let open Cvx in
+  let open Syntax in
+  let mu = [| 1.0; -2.0; 0.5 |] in
+  let w = var 3 and gamma = Nonneg.param "gamma" in
+  let problem = maximize (dot mu w - (gamma * sum_squares w)) in
+  List.iter
+    (fun (name, solver) ->
+      let compiled = compile ~solver problem |> ok in
+      List.iter
+        (fun g ->
+          let sol = solve ~params:[ Nonneg.bind gamma g ] compiled |> ok in
+          close_arr name
+            Stdlib.(Array.map (fun m -> m /. (2.0 *. g)) mu)
+            (Solution.value sol w);
+          close (name ^ " objective")
+            Stdlib.(Array.fold_left (fun acc m -> acc +. (m *. m /. (4.0 *. g))) 0.0 mu)
+            (Solution.objective sol))
+        [ 0.5; 2.0; 1.0 ])
+    both
+
+(* A nonnegative parameter on a curved term in a constraint. Maximizing
+   sum w subject to gamma |w|_2 <= 1 gives w_i = 1 / (gamma sqrt n). *)
+let test_nonneg_parameter_in_constraint () =
+  let open Cvx in
+  let open Syntax in
+  let w = var 4 and gamma = Nonneg.param "gamma" in
+  let compiled =
+    compile ~solver:scs (maximize (sum w) ~subject_to:[ gamma * norm2 w <=. 1. ]) |> ok
+  in
+  List.iter
+    (fun g ->
+      let sol = solve ~params:[ Nonneg.bind gamma g ] compiled |> ok in
+      close_arr "w" (Array.make 4 Stdlib.(1.0 /. (g *. 2.0))) (Solution.value sol w))
+    [ 1.0; 4.0; 0.25 ]
 
 (* Cone atoms, one textbook problem each. *)
 
@@ -372,12 +422,77 @@ let test_infeasible_and_unbounded () =
       (match
          compile ~solver (minimize x ~subject_to:[ x >=. 1.; x <=. 0. ]) |> ok |> solve
        with
-      | Error Infeasible -> ()
+      | Error (Infeasible _) -> ()
       | _ -> Alcotest.failf "%s: expected Infeasible" name);
       match compile ~solver (minimize x ~subject_to:[ x <=. 0. ]) |> ok |> solve with
       | Error Unbounded -> ()
       | _ -> Alcotest.failf "%s: expected Unbounded" name)
     both
+
+(* An infeasible problem names the constraints that contradict each other,
+   and leaves out the ones that play no part. *)
+let test_infeasibility_names_constraints () =
+  let open Cvx in
+  let open Syntax in
+  let conflict name solver constraints expected =
+    let x = var ~name:"x" 2 and y = var ~name:"y" 1 in
+    match
+      compile ~solver (minimize (sum_squares x + sum_squares y) ~subject_to:(constraints x y))
+      |> ok |> solve
+    with
+    | Error (Infeasible names) ->
+        Alcotest.(check (list string)) name expected (List.sort compare names)
+    | _ -> Alcotest.failf "%s: expected Infeasible" name
+  in
+  List.iter
+    (fun (name, solver) ->
+      conflict name solver
+        (fun x y ->
+          [
+            Constraint.named "floor" (index x 0 >=. 1.);
+            Constraint.named "unrelated" (y <=. 5.);
+            Constraint.named "cap" (sum x <=. 0.);
+            Constraint.named "second floor" (index x 1 >=. 0.5);
+            Constraint.named "also unrelated" (index x 1 <=. 7.);
+          ])
+        [ "cap"; "floor"; "second floor" ];
+      conflict (name ^ ", unnamed") solver
+        (fun x _ -> [ index x 0 >=. 1.; index x 0 ==. 0. ])
+        [ "1 <= x[0]"; "x[0] == 0" ])
+    both;
+  (* The rows an atom adds belong to the constraint the atom is in. The
+     certificate SCS returns for a cone problem also puts a little weight on
+     constraints that play no part, so only the two that matter are checked. *)
+  let x = var 2 in
+  (match
+    compile ~solver:scs
+      (minimize (sum_squares x)
+         ~subject_to:
+           [
+             Constraint.named "ball" (norm2 x <=. 1.);
+             Constraint.named "far" (index x 0 >=. 2.);
+           ])
+    |> ok |> solve
+  with
+  | Error (Infeasible names) ->
+      Alcotest.(check (list string)) "atom" [ "ball"; "far" ] (List.sort compare names)
+  | _ -> Alcotest.fail "atom: expected Infeasible");
+  (* Here the contradiction is with the domain of sqrt, which only the rows
+     of its cone express: the bound on its value plays no part. *)
+  let z = var 1 in
+  match
+    compile ~solver:scs
+      (minimize (sum_squares z)
+         ~subject_to:
+           [
+             Constraint.named "root" (sqrt z >=. -5.);
+             Constraint.named "negative" (z <=. -1.);
+           ])
+    |> ok |> solve
+  with
+  | Error (Infeasible names) ->
+      Alcotest.(check (list string)) "domain" [ "negative"; "root" ] (List.sort compare names)
+  | _ -> Alcotest.fail "domain: expected Infeasible"
 
 let () =
   let case name f = Alcotest.test_case name `Quick f in
@@ -397,6 +512,8 @@ let () =
           case "missing and invalid values" test_missing_parameter;
           case "in the objective" test_parameter_in_objective;
           case "times a variable in a constraint" test_parameter_in_constraint_matrix;
+          case "nonnegative, on a squared objective term" test_nonneg_parameter_in_objective;
+          case "nonnegative, on a curved constraint" test_nonneg_parameter_in_constraint;
         ] );
       ( "cone atoms",
         [
@@ -414,5 +531,6 @@ let () =
         [
           case "duals" test_duals;
           case "infeasible and unbounded" test_infeasible_and_unbounded;
+          case "infeasibility names the constraints" test_infeasibility_names_constraints;
         ] );
     ]

@@ -14,6 +14,7 @@ and node =
   | Add of t * t
   | Neg of t
   | Scale of float * t
+  | Scale_param of param * t  (* a scalar parameter, nonnegative *)
   | Linear of linear * t
   | Concat of t list
   | Dot_param of t * t
@@ -70,6 +71,7 @@ let rec show e =
   | Add (a, b) -> Printf.sprintf "%s + %s" (show a) (show b)
   | Neg a -> "-" ^ show_atomic a
   | Scale (k, a) -> Printf.sprintf "%s %s" (show_float k) (show_atomic a)
+  | Scale_param (p, a) -> Printf.sprintf "%s %s" p.name (show_atomic a)
   | Linear (l, a) -> l.show (show a)
   | Concat es -> "[" ^ String.concat "; " (List.map show es) ^ "]"
   | Dot_param (p, x) -> Printf.sprintf "%s'%s" (show_atomic p) (show_atomic x)
@@ -79,7 +81,7 @@ let rec show e =
 
 and show_atomic e =
   match e.node with
-  | Add _ | Neg _ | Scale _ -> "(" ^ show e ^ ")"
+  | Add _ | Neg _ | Scale _ | Scale_param _ -> "(" ^ show e ^ ")"
   | _ -> show e
 
 let describe e =
@@ -119,6 +121,8 @@ let sub a b =
 let scale k e =
   check_finite "scale" k;
   { dim = e.dim; node = Scale (k, e) }
+
+let scale_param p e = { dim = e.dim; node = Scale_param (p, e) }
 
 let sum e =
   if e.dim = 1 then e
@@ -169,7 +173,7 @@ let rec has_var e =
   match e.node with
   | Var _ -> true
   | Param _ | Const _ -> false
-  | Neg a | Scale (_, a) | Linear (_, a) -> has_var a
+  | Neg a | Scale (_, a) | Scale_param (_, a) | Linear (_, a) -> has_var a
   | Add (a, b) | Dot_param (a, b) -> has_var a || has_var b
   | Concat es | Atom (_, es) -> List.exists has_var es
 
@@ -198,6 +202,9 @@ let rec eval ~var ~param e : float array =
   | Add (a, b) -> Array.map2 ( +. ) (go a) (go b)
   | Neg a -> Array.map Float.neg (go a)
   | Scale (k, a) -> Array.map (fun x -> k *. x) (go a)
+  | Scale_param (p, a) ->
+      let k = (param p).(0) in
+      Array.map (fun x -> k *. x) (go a)
   | Linear (l, a) -> Atom.apply_rows l.rows (go a)
   | Concat es -> Array.concat (List.map go es)
   | Dot_param (p, x) ->
@@ -223,6 +230,9 @@ let collect es =
     | Param p -> once p.id (fun () -> params := p :: !params)
     | Const _ -> ()
     | Neg a | Scale (_, a) | Linear (_, a) -> go a
+    | Scale_param (p, a) ->
+        once p.id (fun () -> params := p :: !params);
+        go a
     | Add (a, b) | Dot_param (a, b) ->
         go a;
         go b

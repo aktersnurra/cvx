@@ -42,7 +42,13 @@ type settings = {
   polish_refine_iter : int;
 }
 
-type solution = { x : float array; y : float array }
+type solution = {
+  x : float array;
+  y : float array;
+  accurate : bool;
+      (** False when OSQP stopped at a limit having met only its relaxed
+          tolerances ("solved inaccurate"). *)
+}
 
 val default_settings : settings
 
@@ -74,6 +80,10 @@ val setup :
     the dimensions disagree or [p] has an entry below the diagonal. *)
 
 val solve : t -> (solution, error) result
+
+val primal_infeasibility_certificate : t -> (float array, error) result
+(** After a solve that ended [Primal_infeasible]: a multiplier per constraint,
+    nonzero on the constraints that contradict each other. *)
 
 val warm_start :
   t -> ?x:float array -> ?y:float array -> unit -> (unit, error) result

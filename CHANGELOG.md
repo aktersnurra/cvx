@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Parameters in the matrices, infeasibility certificates
+
+- `Cvx.dot_param` works in constraints and inside atoms: the parameter lands
+  in `A`.
+- `Cvx.Nonneg.param` and `Cvx.Nonneg.bind`: a nonnegative scalar parameter
+  that `scale_nonneg` and `*` accept, so it can scale a curved term. On a
+  squared objective term it lands in `P`. `Nonneg.to_float` is removed.
+- `Solver.S.update` takes `?p` and `?a`. The OSQP adapter replaces the values
+  in place; the SCS adapter sets its workspace up again.
+- A squared objective term scaled by zero goes to `P` like any other; before,
+  the program's structure changed when the factor was zero.
+- `Cvx.error`'s `Infeasible` carries the constraints the solver's certificate
+  uses. `Solver.failure`'s `Infeasible` carries the certificate.
+- `Osqp.solution` has `accurate`, and the OSQP adapter reports
+  `Optimal_inaccurate`. Added `Osqp.primal_infeasibility_certificate`.
+- `Scs.Solve_failed` carries the vectors SCS left, which hold the certificate.
+
 ### Project structure
 
 - Renamed to `cvx` and split into three opam packages: `cvx` (pure OCaml),

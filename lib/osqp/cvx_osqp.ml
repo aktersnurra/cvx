@@ -39,8 +39,13 @@ let solver ?(settings = default_settings) () : Solver.t =
         |> Result.map (fun osqp -> { osqp; cones = program.cones })
         |> error
 
-    let update t ?q ?b () =
-      Osqp.update_vectors t.osqp ?q ?l:(Option.map (lower t.cones) b) ?u:b ()
+    let update t ?p ?q ?a ?b () =
+      let matrices =
+        if p = None && a = None then Ok ()
+        else Osqp.update_matrices t.osqp ?p ?a ()
+      in
+      Result.bind matrices (fun () ->
+          Osqp.update_vectors t.osqp ?q ?l:(Option.map (lower t.cones) b) ?u:b ())
       |> error
 
     let solve ?warm_start t : (Solver.raw, Solver.failure) result =
@@ -50,10 +55,18 @@ let solver ?(settings = default_settings) () : Solver.t =
         | Some (w : Solver.raw) -> Osqp.warm_start t.osqp ~x:w.x ~y:w.y ()
       in
       match Result.bind started (fun () -> Osqp.solve t.osqp) with
-      | Ok sol -> Ok { x = sol.x; y = sol.y; status = Optimal }
+      | Ok sol ->
+          Ok
+            {
+              x = sol.x;
+              y = sol.y;
+              status = (if sol.accurate then Optimal else Optimal_inaccurate);
+            }
       | Error (Solve_failed (Primal_infeasible | Primal_infeasible_inaccurate))
         ->
-          Error Infeasible
+          Error
+            (Infeasible
+               (Result.to_option (Osqp.primal_infeasibility_certificate t.osqp)))
       | Error (Solve_failed (Dual_infeasible | Dual_infeasible_inaccurate)) ->
           Error Unbounded
       | Error (Solve_failed (Max_iter_reached | Time_limit_reached)) ->

@@ -38,7 +38,16 @@ let slack (a : Csc.t) b x =
 
 let solver ?(settings = default_settings) () : Solver.t =
   (module struct
-    type t = { scs : Scs.t; a : Csc.t; mutable b : float array }
+    (* SCS cannot replace P or A in a workspace, so the data is kept here and
+       a change to either matrix sets the workspace up again. *)
+    type t = {
+      mutable scs : Scs.t;
+      mutable p : Csc.t;
+      mutable q : float array;
+      mutable a : Csc.t;
+      mutable b : float array;
+      cone : Scs.cone;
+    }
 
     let name = "SCS"
     let supports _ = true
@@ -46,15 +55,29 @@ let solver ?(settings = default_settings) () : Solver.t =
     let error r = Result.map_error (fun e -> "SCS: " ^ describe e) r
 
     let setup (program : Cone_program.t) =
-      Scs.setup ~settings ~c:program.q ~a:program.a ~b:program.b ~p:program.p
-        ~cone:(scs_cone program.cones) ()
-      |> Result.map (fun scs -> { scs; a = program.a; b = program.b })
+      let { Cone_program.p; q; a; b; cones } = program in
+      let cone = scs_cone cones in
+      Scs.setup ~settings ~c:q ~a ~b ~p ~cone ()
+      |> Result.map (fun scs -> { scs; p; q; a; b; cone })
       |> error
 
-    let update t ?q ?b () =
-      let result = Scs.update t.scs ?b ?c:q () |> error in
-      (match (result, b) with Ok (), Some b -> t.b <- b | _ -> ());
-      result
+    let update t ?p ?q ?a ?b () =
+      let or_current current = Option.value ~default:current in
+      let p' = or_current t.p p and q' = or_current t.q q in
+      let a' = or_current t.a a and b' = or_current t.b b in
+      let result =
+        if p = None && a = None then Scs.update t.scs ?b ?c:q ()
+        else
+          Scs.setup ~settings ~c:q' ~a:a' ~b:b' ~p:p' ~cone:t.cone ()
+          |> Result.map (fun scs -> t.scs <- scs)
+      in
+      if Result.is_ok result then begin
+        t.p <- p';
+        t.q <- q';
+        t.a <- a';
+        t.b <- b'
+      end;
+      error result
 
     let solve ?warm_start t : (Solver.raw, Solver.failure) result =
       let prev_sol =
@@ -73,10 +96,10 @@ let solver ?(settings = default_settings) () : Solver.t =
             | _ -> Optimal_inaccurate
           in
           Ok { x = sol.x; y = sol.y; status }
-      | Error (Solve_failed (Infeasible | Infeasible_inaccurate)) ->
-          Error Infeasible
-      | Error (Solve_failed (Unbounded | Unbounded_inaccurate)) ->
+      | Error (Solve_failed ((Infeasible | Infeasible_inaccurate), sol)) ->
+          Error (Infeasible (Some sol.y))
+      | Error (Solve_failed ((Unbounded | Unbounded_inaccurate), _)) ->
           Error Unbounded
-      | Error (Solve_failed Max_iter_reached) -> Error Iteration_limit
+      | Error (Solve_failed (Max_iter_reached, _)) -> Error Iteration_limit
       | Error e -> Error (Failed ("SCS: " ^ describe e))
   end)

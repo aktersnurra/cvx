@@ -1,7 +1,13 @@
 (** The interface a solver package implements. *)
 
 type status = Optimal | Optimal_inaccurate
-type failure = Infeasible | Unbounded | Iteration_limit | Failed of string
+type failure =
+  | Infeasible of float array option
+      (** With the solver's certificate when it gives one: a multiplier per
+          row of [A], nonzero on the rows that contradict each other. *)
+  | Unbounded
+  | Iteration_limit
+  | Failed of string
 
 type raw = {
   x : float array;  (** primal, one entry per column of [A] *)
@@ -25,8 +31,15 @@ module type S = sig
       {!first_supported}. *)
 
   val update :
-    t -> ?q:float array -> ?b:float array -> unit -> (unit, string) result
-  (** Replaces [q] and [b], keeping the workspace. *)
+    t ->
+    ?p:Sparse.Csc.t ->
+    ?q:float array ->
+    ?a:Sparse.Csc.t ->
+    ?b:float array ->
+    unit ->
+    (unit, string) result
+  (** Replaces the data given. [p] and [a] have the sparsity pattern given at
+      setup. *)
 
   val solve : ?warm_start:raw -> t -> (raw, failure) result
 end

@@ -24,6 +24,8 @@ let accepted =
     ("convex of convex increasing", "minimize (exp (norm1 x))");
     ("concave of concave increasing", "maximize (log (sqrt y))");
     ("nonneg scaling of a curved term", "minimize (scale_nonneg (nonneg 2.) (norm1 x))");
+    ("nonneg parameter on a convex term", "minimize (scale_nonneg (Nonneg.param \"g\") (norm1 x))");
+    ("nonneg parameter on a concave term", "maximize (scale_nonneg (Nonneg.param \"g\") (sqrt x))");
     ("family elements stay polymorphic",
      "let u = var_seq 3 2 in minimize (add (norm1 (get u 0)) (sum (get u 0)))");
     ("let-bound variable stays polymorphic",
@@ -82,6 +84,8 @@ let rejected =
     ("float scaling of a curved term", "scale 2. (norm1 x)");
     ("matrix times a curved term", "mul (mat [| [| 1. |] |]) (norm1 x)");
     ("float where nonneg is required", "scale_nonneg 2. (norm1 x)");
+    ("nonneg parameter does not flip curvature", "maximize (scale_nonneg (Nonneg.param \"g\") (norm1 x))");
+    ("plain parameter where nonneg is required", "scale_nonneg (param \"g\" 1) (norm1 x)");
     ("quad_form with a plain matrix", "quad_form x [| [| 1. |] |]");
     ("README: convex minus convex", "let open Syntax in minimize (norm1 x - norm2 x)");
     ("README: convex bounded below", "let open Syntax in [ norm2 w >=. 1. ]");

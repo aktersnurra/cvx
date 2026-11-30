@@ -87,7 +87,7 @@ let default_settings =
     polish_refine_iter = 3;
   }
 
-type solution = { x : float array; y : float array }
+type solution = { x : float array; y : float array; accurate : bool }
 
 type status =
   | Solved
@@ -254,7 +254,8 @@ let keeping_alive t f =
   ignore (Sys.opaque_identity t);
   result
 
-let extract_solution solver m n =
+(* x, y, and the primal and dual infeasibility certificates. *)
+let read_solution solver m n =
   let solution = make Bindings.osqp_solution in
   let x_arr = CArray.make double n in
   let y_arr = CArray.make double m in
@@ -268,10 +269,8 @@ let extract_solution solver m n =
   setf solution Bindings.Solution.dual_inf_cert (CArray.start dic_arr);
   let exitflag = Bindings.osqp_get_solution solver (addr solution) in
   if exitflag = 0L then begin
-    let x = Array.init n (fun i -> CArray.get x_arr i) in
-    let y = Array.init m (fun i -> CArray.get y_arr i) in
-    ignore (Sys.opaque_identity (pic_arr, dic_arr));
-    Ok { x; y }
+    let floats arr = Array.init (CArray.length arr) (CArray.get arr) in
+    Ok (floats x_arr, floats y_arr, floats pic_arr, floats dic_arr)
   end
   else Error (Solution_failed (Int64.to_int exitflag))
 
@@ -285,11 +284,16 @@ let solve t =
     in
     match status with
     | Solved | Solved_inaccurate ->
-        let* solution = extract_solution t.solver t.qp.m t.qp.n in
-        Ok solution
+        let* x, y, _, _ = read_solution t.solver t.qp.m t.qp.n in
+        Ok { x; y; accurate = status = Solved }
     | s -> Error (Solve_failed s)
   end
   else Error (Solve_failed (Unknown (Int64.to_int exitflag)))
+
+let primal_infeasibility_certificate t =
+  keeping_alive t @@ fun () ->
+  let* _, _, certificate, _ = read_solution t.solver t.qp.m t.qp.n in
+  Ok certificate
 
 let warm_start t ?x ?y () =
   keeping_alive t @@ fun () ->

@@ -26,7 +26,10 @@ type info = {
 
 type error =
   | Init_failed
-  | Solve_failed of status
+  | Solve_failed of status * solution
+      (** The vectors as SCS left them. For an infeasible problem [y] is a
+          certificate: a multiplier per row, nonzero on the rows that
+          contradict each other. *)
   | Invalid_data of string
   | Update_failed of int
 

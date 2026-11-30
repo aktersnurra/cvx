@@ -29,15 +29,30 @@ let get seq i =
 
 let length = Array.length
 
+module Param = struct
+  type binding = Expr.param * float array
+end
+
 module Nonneg = struct
-  type t = float
+  type t = Value of float | Param of Expr.param
+
+  let check v =
+    if not (Float.is_finite v && v >= 0.0) then
+      fail "nonneg: %g is not a finite nonnegative number" v
 
   let of_float v =
-    if not (Float.is_finite v && v >= 0.0) then
-      fail "nonneg: %g is not a finite nonnegative number" v;
-    v
+    check v;
+    Value v
 
-  let to_float v = v
+  let param name =
+    match (Expr.param name 1).node with Param p -> Param p | _ -> assert false
+
+  let bind t v : Param.binding =
+    match t with
+    | Value _ -> fail "Nonneg.bind: a number is not a parameter"
+    | Param p ->
+        check v;
+        (p, [| v |])
 end
 
 let nonneg = Nonneg.of_float
@@ -71,7 +86,8 @@ let add = Expr.add
 let sub = Expr.sub
 let neg = Expr.neg
 let scale = Expr.scale
-let scale_nonneg = Expr.scale
+let scale_nonneg (k : Nonneg.t) e =
+  match k with Value v -> Expr.scale v e | Param p -> Expr.scale_param p e
 let mul m e = Expr.mul_rows ~name:m.name ~ncols:m.ncols m.rows e
 let dot = Expr.dot
 let dot_param = Expr.dot_param
@@ -171,7 +187,7 @@ type error =
   | Missing_parameter of string
   | Invalid_parameter of string
   | Invalid_warm_start of string
-  | Infeasible
+  | Infeasible of string list
   | Unbounded
   | Iteration_limit
   | Solver_failed of string
@@ -181,14 +197,13 @@ let error_to_string = function
   | Missing_parameter name -> Printf.sprintf "parameter %s has no value" name
   | Invalid_parameter msg -> "invalid parameter: " ^ msg
   | Invalid_warm_start msg -> "invalid warm start: " ^ msg
-  | Infeasible -> "the problem is infeasible"
+  | Infeasible [] -> "the problem is infeasible"
+  | Infeasible names ->
+      "the problem is infeasible; the contradiction is among: "
+      ^ String.concat ", " names
   | Unbounded -> "the problem is unbounded"
   | Iteration_limit -> "the solver reached its iteration limit"
   | Solver_failed msg -> "the solver failed: " ^ msg
-
-module Param = struct
-  type binding = Expr.param * float array
-end
 
 let bind (e : Expr.t) values : Param.binding =
   match e.node with
@@ -310,6 +325,25 @@ module Solution = struct
   let solver t = t.solver
 end
 
+(* A multiplier this far below the largest one is taken to be zero. *)
+let certificate_tolerance = 1e-6
+
+(* The constraints with a row the certificate uses, in problem order. *)
+let conflicting (problem : Problem.t) (canon : Canon.t) certificate =
+  let largest = Array.fold_left (fun m v -> Float.max m (Float.abs v)) 0.0 certificate in
+  let used = Hashtbl.create 8 in
+  Array.iteri
+    (fun i v ->
+      if Float.abs v > certificate_tolerance *. largest then
+        Hashtbl.replace used canon.owners.(i) ())
+    certificate;
+  List.concat_map Problem.flatten problem.constraints
+  |> List.filter_map (fun (c : Problem.constr) ->
+         match c with
+         | Le { id; name; _ } | Eq { id; name; _ } when Hashtbl.mem used id ->
+             Some (Option.value name ~default:(Problem.show_constr c))
+         | _ -> None)
+
 module Problem = struct
   type t = Problem.t
 end
@@ -341,11 +375,12 @@ let solve ?warm_start ?(params = []) (Compiled.Compiled c) =
       List.iter
         (fun ((p : Expr.param), v) -> Hashtbl.replace by_id p.id v)
         params;
-      let q, b =
-        Canon.vectors canon ~param:(fun pref ->
+      let d =
+        Canon.data canon ~param:(fun pref ->
             (Hashtbl.find by_id pref.param).(pref.index))
       in
-      S.update c.work ~q ~b () |> Result.map_error (fun msg -> Solver_failed msg)
+      S.update c.work ?p:d.p ~q:d.q ?a:d.a ~b:d.b ()
+      |> Result.map_error (fun msg -> Solver_failed msg)
   in
   let* warm_start =
     match warm_start with
@@ -368,7 +403,10 @@ let solve ?warm_start ?(params = []) (Compiled.Compiled c) =
           params;
           solver = S.used c.work;
         }
-  | Error Infeasible -> Error Infeasible
+  | Error (Infeasible certificate) ->
+      Error
+        (Infeasible
+           (Option.fold ~none:[] ~some:(conflicting c.problem canon) certificate))
   | Error Unbounded -> Error Unbounded
   | Error Iteration_limit -> Error Iteration_limit
   | Error (Failed msg) -> Error (Solver_failed msg)

@@ -52,6 +52,18 @@ let compiled = Cvx.compile ~solver problem |> Result.get_ok
 let sol = Cvx.solve compiled ~params:[ Cvx.bind x0 state ] |> Result.get_ok
 ```
 
+A parameter may multiply a variable (`Cvx.dot_param`), and a nonnegative one
+may scale a curved term:
+
+```ocaml
+let gamma = Cvx.Nonneg.param "gamma"
+let problem = maximize (dot mu w - (gamma * quad_form w sigma)) ~subject_to:[ sum w ==. 1. ]
+let sol = Cvx.solve compiled ~params:[ Cvx.Nonneg.bind gamma 2.5 ]
+```
+
+An infeasible solve returns `Infeasible names`, the constraints the solver's
+certificate uses; the contradiction is among them.
+
 See `examples/` for a lasso, a receding-horizon controller and a multi-period
 trading problem, and `lib/cvx/cvx.mli` for every atom.
 

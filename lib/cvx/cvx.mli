@@ -63,13 +63,26 @@ val length : (_, _) seq -> int
 
 (** {2 Validated constants} *)
 
+module Param : sig
+  type binding
+  (** A parameter with its value for one solve. *)
+end
+
+(** A nonnegative factor: a number, or a parameter whose value is supplied at
+    solve time. Scaling by one keeps the curvature of what it scales. *)
 module Nonneg : sig
   type t
 
   val of_float : float -> t
   (** @raise Invalid_argument if the value is negative or not finite. *)
 
-  val to_float : t -> float
+  val param : string -> t
+  (** A scalar parameter that only takes nonnegative values. *)
+
+  val bind : t -> float -> Param.binding
+  (** @raise Invalid_argument
+        if the factor is not a parameter, or the value is negative or not
+        finite. *)
 end
 
 val nonneg : float -> Nonneg.t
@@ -108,7 +121,7 @@ val dot : float array -> (yes, yes) t -> (_, _) t
 
 val dot_param : (yes, yes) t -> (yes, yes) t -> (_, _) t
 (** [dot_param p x] is [pᵀx] where [p] is built from parameters and constants
-    only. Supported in linear terms of the objective.
+    only.
 
     @raise Invalid_argument if [p] contains a variable. *)
 
@@ -223,16 +236,16 @@ type error =
   | Missing_parameter of string
   | Invalid_parameter of string
   | Invalid_warm_start of string
-  | Infeasible
+  | Infeasible of string list
+      (** The constraints the solver's certificate of infeasibility uses, by
+          name, or as written for one without a name. The contradiction is
+          among them; a solver may also include a constraint that plays no
+          part. Empty when the solver gives no certificate. *)
   | Unbounded
   | Iteration_limit
   | Solver_failed of string
 
 val error_to_string : error -> string
-
-module Param : sig
-  type binding
-end
 
 val bind : (_, _) t -> float array -> Param.binding
 (** [bind p values] gives the parameter [p] its value for one solve. Also

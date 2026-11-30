@@ -8,7 +8,18 @@ open Cvx_test_support
 open Gen
 
 let last_program : Cone_program.t option ref = ref None
-let last_update : (float array option * float array option) ref = ref (None, None)
+type update = {
+  p : Sparse.Csc.t option;
+  q : float array option;
+  a : Sparse.Csc.t option;
+  b : float array option;
+}
+
+let no_update = { p = None; q = None; a = None; b = None }
+let last_update = ref no_update
+
+(* When set, the fake solver reports infeasibility with this certificate. *)
+let certificate : (Cone_program.t -> float array) option ref = ref None
 
 (* Returns x_j = j, so the value of a variable shows which columns it has. *)
 let fake : Solver.t =
@@ -21,14 +32,17 @@ let fake : Solver.t =
 
     let setup p =
       last_program := Some p;
-      last_update := (None, None);
+      last_update := no_update;
       Ok p
 
-    let update _ ?q ?b () =
-      last_update := (q, b);
+    let update _ ?p ?q ?a ?b () =
+      last_update := { p; q; a; b };
       Ok ()
 
     let solve ?warm_start:_ p : (Solver.raw, Solver.failure) result =
+      match !certificate with
+      | Some f -> Error (Infeasible (Some (f p)))
+      | None ->
       Ok
         {
           x = Array.init (Cone_program.num_vars p) float_of_int;
@@ -91,37 +105,117 @@ let program_is_well_formed tc =
     (p.cones.soc = [ n + 1 ])
 
 (* Solving a compiled problem with parameter values gives the solver the same
-   q and b as compiling the problem with those values written in. *)
+   P, q, A and b as compiling the problem with those values written in. *)
 let resolve_equals_recompile tc =
   let n = draw tc ~label:"n" (integers ~min_value:1 ~max_value:4 ()) in
   let c = vector tc "c" n and target = vector tc "target" n and mu = vector tc "mu" n in
   let level = draw tc ~label:"level" coeff in
-  let build ~target ~mu ~level =
+  let gamma = draw tc ~label:"gamma" (floats ~min_value:0. ~max_value:5. ()) in
+  let build ~target ~mu ~level ~gamma =
     let open Syntax in
     let x = var n in
     minimize
-      (sum_squares (x - target) + dot c x - mu x + norm1 (x - target))
-      ~subject_to:[ sum x == level; x <= target + const 1. ]
+      (sum_squares (x - target) + dot c x - affine (mu x) + norm1 (x - target)
+      + (gamma * sum_squares x)
+      + (gamma * norm1 x))
+      ~subject_to:
+        [
+          sum x == level;
+          x <= target + const 1.;
+          affine (mu x) <=. 1.;
+          norm2 (concat [ affine (mu x); x ]) <=. 10.;
+          gamma * norm_inf x <=. 5.;
+        ]
   in
   let p_target = param "target" n and p_mu = param "mu" n and p_level = param "level" 1 in
+  let p_gamma = Nonneg.param "gamma" in
   let compiled =
     compile ~solver:fake
-      (build ~target:p_target ~mu:(dot_param p_mu) ~level:p_level)
+      (build ~target:p_target ~mu:(dot_param p_mu) ~level:p_level ~gamma:p_gamma)
     |> ok
   in
   let _ =
     solve compiled
-      ~params:[ bind p_target target; bind p_mu mu; bind p_level [| level |] ]
+      ~params:
+        [
+          bind p_target target;
+          bind p_mu mu;
+          bind p_level [| level |];
+          Nonneg.bind p_gamma gamma;
+        ]
     |> ok
   in
-  let q, b = !last_update in
-  let fresh = program (build ~target:(vec target) ~mu:(dot mu) ~level:(const level)) in
+  let got = !last_update in
+  let fresh =
+    program
+      (build ~target:(vec target) ~mu:(dot mu) ~level:(const level) ~gamma:(nonneg gamma))
+  in
   let near u v = Array.for_all2 (fun a b -> Float.abs (a -. b) <= 1e-9) u v in
+  let same_matrix (u : Sparse.Csc.t) (v : Sparse.Csc.t) =
+    Sparse.Csc.same_pattern u v && near u.values v.values
+  in
   let template = Compiled.program compiled in
-  require tc ~msg:"A differs" (template.a = fresh.a);
-  require tc ~msg:"P differs" (template.p = fresh.p);
-  require tc ~msg:"q differs" (near (Option.get q) fresh.q);
-  require tc ~msg:"b differs" (near (Option.get b) fresh.b)
+  require tc ~msg:"the pattern of A changed" (Sparse.Csc.same_pattern template.a fresh.a);
+  require tc ~msg:"the pattern of P changed" (Sparse.Csc.same_pattern template.p fresh.p);
+  require tc ~msg:"A differs" (same_matrix (Option.get got.a) fresh.a);
+  require tc ~msg:"P differs" (same_matrix (Option.get got.p) fresh.p);
+  require tc ~msg:"q differs" (near (Option.get got.q) fresh.q);
+  require tc ~msg:"b differs" (near (Option.get got.b) fresh.b)
+
+(* Matrices are sent to the solver only when a parameter sits in them. *)
+let test_updates_only_what_changes () =
+  let open Syntax in
+  let x = var 2 and p = param "p" 2 in
+  let compiled =
+    compile ~solver:fake (minimize (sum_squares (x - p))) |> ok
+  in
+  let _ = solve compiled ~params:[ bind p [| 1.; 2. |] ] |> ok in
+  Alcotest.(check bool) "no P" true (!last_update.p = None);
+  Alcotest.(check bool) "no A" true (!last_update.a = None);
+  Alcotest.(check bool) "b" true (!last_update.b <> None)
+
+(* A certificate that uses only rows an atom added names the constraint the
+   atom is in, and one that uses only rows from the objective names none. *)
+let test_certificate_owners () =
+  let open Syntax in
+  let x = var ~name:"x" 2 in
+  let problem =
+    minimize (norm2 x)
+      ~subject_to:
+        [ Constraint.named "linear" (sum x <=. 1.); Constraint.named "ball" (norm2 x <=. 1.) ]
+  in
+  let names rows =
+    certificate.contents <-
+      Some
+        (fun p ->
+          Array.init (Cone_program.num_rows p) (fun i -> if List.mem i rows then 1. else 0.));
+    Fun.protect
+      ~finally:(fun () -> certificate.contents <- None)
+      (fun () ->
+        match compile ~solver:fake problem |> ok |> solve with
+        | Error (Infeasible names) -> names
+        | _ -> Alcotest.fail "expected Infeasible")
+  in
+  (* Rows: 0 and 1 are the two inequalities; 2-4 are the cone of the
+     objective's norm; 5-7 the cone of the constraint's. *)
+  Alcotest.(check (list int)) "cones" [ 3; 3 ] (program problem).cones.soc;
+  Alcotest.(check (list string)) "direct row" [ "linear" ] (names [ 0 ]);
+  Alcotest.(check (list string)) "objective cone" [] (names [ 3 ]);
+  Alcotest.(check (list string)) "constraint cone" [ "ball" ] (names [ 6 ]);
+  Alcotest.(check (list string)) "problem order" [ "linear"; "ball" ] (names [ 7; 0 ])
+
+let test_parameter_products () =
+  let open Syntax in
+  let x = var 2 and p = param "p" 2 and g = Nonneg.param "g" in
+  (match compile ~solver:fake (minimize (g * dot_param p x)) with
+  | Error (Unsupported _) -> ()
+  | _ -> Alcotest.fail "expected Unsupported for a product of two parameters");
+  Alcotest.(check bool) "negative value" true
+    (raises_invalid_argument (fun () -> Nonneg.bind g (-1.)));
+  Alcotest.(check bool) "bind a number" true
+    (raises_invalid_argument (fun () -> Nonneg.bind (nonneg 2.) 1.));
+  Alcotest.(check (array (float 1e-12))) "evaluate" [| 6. |]
+    (evaluate ~params:[ Nonneg.bind g 3. ] (g * const 2.))
 
 (* Every variable gets its own block of columns, in first-use order, before
    any column the canonicalizer adds. *)
@@ -240,6 +334,9 @@ let () =
           case "printing" test_pp;
           case "dimension errors" test_dimension_errors;
           case "parameters" test_parameters;
+          case "updates only what changes" test_updates_only_what_changes;
+          case "parameter products" test_parameter_products;
+          case "certificate owners" test_certificate_owners;
           case "duals and values" test_duals_and_values;
         ] );
     ]

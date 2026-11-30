@@ -43,7 +43,7 @@ type info = {
 
 type error =
   | Init_failed
-  | Solve_failed of status
+  | Solve_failed of status * solution
   | Invalid_data of string
   | Update_failed of int
 
@@ -287,15 +287,16 @@ let solve ?(warm_start = false) ?prev_sol t () =
       (scs_int_of_bool warm_start)
     |> status_of_int
   in
+  let solution =
+    {
+      x = CArray.to_list x |> Array.of_list;
+      y = CArray.to_list y |> Array.of_list;
+      s = CArray.to_list s |> Array.of_list;
+    }
+  in
   match status with
-  | Solved | Solved_inaccurate ->
-      Ok
-        ( { x = CArray.to_list x |> Array.of_list;
-            y = CArray.to_list y |> Array.of_list;
-            s = CArray.to_list s |> Array.of_list;
-          },
-          extract_info info )
-  | status -> Error (Solve_failed status)
+  | Solved | Solved_inaccurate -> Ok (solution, extract_info info)
+  | status -> Error (Solve_failed (status, solution))
 
 let update t ?b ?c () =
   keeping_alive t @@ fun () ->

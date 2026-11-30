@@ -22,6 +22,27 @@ let test_solve () =
   Alcotest.(check (float 1e-2)) "x[0]" 0.3 sol.x.(0);
   Alcotest.(check (float 1e-2)) "x[1]" 0.7 sol.x.(1)
 
+(* With too few iterations OSQP fails, with enough it meets its tolerances,
+   and at some count in between it stops having met only the relaxed ones. *)
+let test_accuracy () =
+  let p, q, a, l, u = test_problem () in
+  let solve max_iter =
+    let settings =
+      { settings with max_iter; eps_abs = 1e-9; eps_rel = 1e-9; polishing = false;
+        adaptive_rho = 0; check_termination = 1 }
+    in
+    Osqp.solve (Osqp.setup ~settings ~p ~q ~a ~l ~u () |> unwrap)
+  in
+  let outcomes = List.init 400 (fun i -> solve (i + 1)) in
+  let count f = List.length (List.filter f outcomes) in
+  let inaccurate = count (function Ok (s : Osqp.solution) -> not s.accurate | _ -> false) in
+  let accurate = count (function Ok (s : Osqp.solution) -> s.accurate | _ -> false) in
+  let failed = count (function Error (Osqp.Solve_failed Max_iter_reached) -> true | _ -> false) in
+  Alcotest.(check bool) "some fail" true (failed > 0);
+  Alcotest.(check bool) "some are inaccurate" true (inaccurate > 0);
+  Alcotest.(check bool) "some are accurate" true (accurate > 0);
+  Alcotest.(check int) "nothing else" 400 (failed + inaccurate + accurate)
+
 let test_warm_start () =
   let p, q, a, l, u = test_problem () in
   let t = Osqp.setup ~settings ~p ~q ~a ~l ~u () |> unwrap in
@@ -133,6 +154,7 @@ let () =
       ( "solve",
         [
           Alcotest.test_case "basic" `Quick test_solve;
+          Alcotest.test_case "accuracy" `Quick test_accuracy;
           Alcotest.test_case "more constraints than variables" `Quick
             test_more_constraints_than_variables;
         ] );

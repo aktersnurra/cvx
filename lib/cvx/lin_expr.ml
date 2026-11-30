@@ -65,6 +65,17 @@ let apply (m : (int * float) list array) (e : t) : t =
 
 exception Not_affine of string
 
+(* p * r for one parameter entry p, where r has no parameter. *)
+let scale_param_row (p : pref) (r : row) : row =
+  if r.pvars <> [] || r.pconst <> [] then
+    raise (Not_affine "a product of two parameters");
+  {
+    vars = [];
+    pvars = List.map (fun (j, c) -> (j, p, c)) r.vars;
+    const = 0.0;
+    pconst = [ (p, r.const) ];
+  }
+
 (* sum_k p_k * x_k, where p has no solver columns. *)
 let dot_param (p : t) (x : t) : row =
   let term acc p x =
