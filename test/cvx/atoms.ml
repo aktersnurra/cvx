@@ -101,6 +101,14 @@ let all =
     convex "quad_over_lin (denominator)" Decr ~domain:Positive
       ~source:(fun e -> Printf.sprintf "(quad_over_lin (const 1.) (sum %s))" e)
       (fun x -> quad_over_lin (const 1.0) (sum (vec x)));
+    convex "rel_entr" Nonmono ~domain:Positive
+      ~source:(fun e -> Printf.sprintf "(rel_entr %s (const 1.))" e)
+      (fun x ->
+        let num, den = split x in
+        rel_entr (vec num) (const den));
+    convex "rel_entr (second argument)" Nonmono ~domain:Positive
+      ~source:(fun e -> Printf.sprintf "(rel_entr (const 1.) %s)" e)
+      (fun x -> rel_entr (const 2.0) (vec x));
     convex "power_abs" Nonmono
       ~source:(fun e -> Printf.sprintf "(power_abs %s 1.5)" e)
       (fun x -> power_abs (vec x) 1.5);

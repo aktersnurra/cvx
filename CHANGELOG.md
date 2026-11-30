@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Relative entropy
+
+- `Cvx.rel_entr x y`, `x log (x / y)`: convex in the pair. It is what the
+  entropic value at risk needs. Found by checking the atom list against
+  Palomar's book and Boyd et al.; see the spec for the full comparison.
+
 ### Symmetric matrices and the semidefinite cone (milestone 9)
 
 - `Cvx.Sym`: symmetric matrix variables, constants and matrices built from

@@ -142,6 +142,10 @@ let power_abs e p =
     fail "power_abs: exponent %g, expected a finite number >= 1" p;
   atom (Power_abs p) e
 
+let rel_entr x y =
+  let x, y = Expr.conform "rel_entr" x y in
+  Expr.atom Rel_entr [ x; y ]
+
 let sum_squares_pos e = atom Sum_squares_pos e
 let log_sum_exp e = atom Log_sum_exp e
 

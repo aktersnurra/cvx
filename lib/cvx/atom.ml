@@ -22,6 +22,7 @@ type t =
   | Exp
   | Log
   | Entr
+  | Rel_entr
   | Power of float
   | Power_abs of float
   | Sum_squares_pos
@@ -48,6 +49,7 @@ let name = function
   | Exp -> "exp"
   | Log -> "log"
   | Entr -> "entr"
+  | Rel_entr -> "rel_entr"
   | Power p -> Printf.sprintf "power %g" p
   | Power_abs p -> Printf.sprintf "power_abs %g" p
   | Sum_squares_pos -> "sum_squares_pos"
@@ -57,7 +59,8 @@ let name = function
   | Log_det _ -> "log_det"
 
 let elementwise = function
-  | Abs | Pos | Neg_part | Sqrt | Exp | Log | Entr | Power _ | Power_abs _ ->
+  | Abs | Pos | Neg_part | Sqrt | Exp | Log | Entr | Rel_entr | Power _
+  | Power_abs _ ->
       true
   | Norm1 | Norm2 | Norm_inf | Max | Min | Sum_squares | Quad_form _
   | Quad_over_lin | Geo_mean | Sum_squares_pos | Log_sum_exp | Sum_largest _
@@ -202,6 +205,16 @@ let eval atom (args : float array list) : float array =
       | [ x; [| y |] ] ->
           [| (if y <= 0.0 then Float.infinity else sum_sq x /. y) |]
       | _ -> invalid_arg "Atom.eval")
+  | Rel_entr -> (
+      match args with
+      | [ x; y ] ->
+          Array.map2
+            (fun x y ->
+              if x < 0.0 || y <= 0.0 then Float.infinity
+              else if x = 0.0 then 0.0
+              else x *. Float.log (x /. y))
+            x y
+      | _ -> invalid_arg "Atom.eval")
 
 (* What a graph form may ask of the canonicalizer. A cone constraint is given
    as the rows that must lie in the cone. *)
@@ -325,6 +338,14 @@ let graph b atom (args : Lin_expr.t list) : Lin_expr.t =
   | Exp -> elementwise (fun x t -> b.exp x one t)
   | Log -> elementwise (fun x t -> b.exp t one x)
   | Entr -> elementwise (fun x t -> b.exp t x one)
+  | Rel_entr -> (
+      match args with
+      | [ x; y ] ->
+          (* x log (x / y) <= t  iff  x exp (-t / x) <= y *)
+          let t = b.fresh d in
+          Array.iteri (fun i xi -> b.exp (neg_row t.(i)) xi y.(i)) x;
+          t
+      | _ -> invalid_arg "Atom.graph")
   | Power p ->
       (* x^p <= t, x >= 0  iff  t^(1/p) * 1^(1 - 1/p) >= |x|, x >= 0 *)
       elementwise (fun x t ->

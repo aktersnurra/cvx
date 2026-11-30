@@ -156,7 +156,13 @@ val sum_squares : (yes, yes) t -> (_, no) t
 val quad_form : (yes, yes) t -> Psd.t -> (_, no) t
 
 val quad_over_lin : (yes, yes) t -> (_, yes) t -> (_, no) t
-(** [quad_over_lin x y] is [‖x‖² / y] for a scalar [y > 0]. *)
+(** [quad_over_lin x y] is [‖x‖² / y] for a scalar [y > 0]. With a constant
+    numerator it is the reciprocal: [quad_over_lin (const 1.) y] is [1 / y]. *)
+
+val rel_entr : (yes, yes) t -> (yes, yes) t -> (_, no) t
+(** [rel_entr x y] is [x log (x / y)] entry by entry, for [x ≥ 0] and
+    [y > 0]. Convex in the pair. A scalar argument is repeated to the length
+    of the other. *)
 
 val exp : (yes, _) t -> (_, no) t
 (** Elementwise. *)
