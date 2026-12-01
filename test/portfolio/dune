@@ -1,0 +1,50 @@
+; Solved by the real solvers, under glibc's heap checker (see test/osqp/dune).
+
+(tests
+ (names
+  test_portfolio
+  test_scenarios
+  test_trading
+  test_paths
+  test_formulations
+  test_multi_period)
+ (package cvx-portfolio)
+ (modules
+  test_portfolio
+  test_scenarios
+  test_trading
+  test_paths
+  test_formulations
+  test_multi_period)
+ (libraries
+  cvx
+  cvx-portfolio
+  cvx-osqp
+  cvx-scs
+  cvx_test_support
+  alcotest
+  hegel)
+ (action
+  (setenv
+   MALLOC_CHECK_
+   3
+   (setenv
+    LD_PRELOAD
+    libc_malloc_debug.so.0
+    (run %{test})))))
+
+; What the type checker accepts and rejects, against the built interfaces.
+
+(test
+ (name test_portfolio_typing)
+ (package cvx-portfolio)
+ (modules test_portfolio_typing)
+ (libraries cvx_test_support alcotest)
+ (deps
+  (glob_files %{project_root}/lib/cvx/.cvx.objs/byte/*.cmi)
+  (glob_files %{project_root}/lib/portfolio/.portfolio.objs/byte/*.cmi))
+ (action
+  (run
+   %{test}
+   %{project_root}/lib/cvx/.cvx.objs/byte
+   %{project_root}/lib/portfolio/.portfolio.objs/byte)))

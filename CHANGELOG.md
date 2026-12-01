@@ -2,6 +2,63 @@
 
 ## Unreleased
 
+### cvx-portfolio, milestones 5 and 6
+
+- `Formulation.max_sharpe` (with limits that scale with the weights) and
+  `Formulation.risk_parity`: each a problem and a function that reads the
+  weights from its solution.
+- `Return.log_growth` (Kelly), `Return.worst_case_expected` (forecasts in an
+  ellipsoid), `Return.expected_param`; `Risk.empirical_tracking_error`.
+- `Multi_period`: Boyd's multi-period trading problem, compiled once, with
+  holdings and per-period forecasts as parameters; `plan`, `first_trade`,
+  and `shifted` for the next solve's warm start.
+- `Cvx.Solution.with_values`: a solution with some variables given other
+  values, for a warm start that is known to differ from the last solution.
+- Checked against Palomar's book and Boyd et al.'s paper by a separate
+  reader; the result is in `.docs/specs/portfolio.md`. One finding fixed:
+  `risk_parity`'s documented equation holds for budgets that sum to one.
+  The interface now states where turnover, concentration, leverage and cash
+  follow a convention that differs from one of the texts.
+- Added after the check: `Risk.drawdowns` (the falls period by period),
+  `Portfolio.exposures` (factor exposures as an expression), and the limits
+  `Return_at_least` and `Exposure` for `Formulation.max_sharpe`.
+- `Cvx.inv_power x p`, `x^(-p)` on `x > 0`: convex and decreasing, for
+  utilities with a negative power.
+- `examples/portfolio.ml`: a frontier, a least-CVaR portfolio and a run of
+  multi-period trading.
+- Test fix in `cvx`: the property test of the cone forms discards a random
+  case on which SCS runs out of iterations. Since SCS's inaccurate results
+  became `Iteration_limit`, such a case failed the test now and then.
+
+### cvx-portfolio, milestones 2 to 4
+
+- Scenario risk: `Return.scenarios`; `Risk.mean_absolute_deviation`,
+  `semivariance`, `lower_partial_moment`, `worst_case`, `cvar`.
+- Costs: `Cost.linear`, `market_impact`, `quadratic`, `borrow`, `turnover`.
+- Limits: `Limit.concentration`, `exposure`, `neutral`, `beta_neutral`,
+  `turnover`, `participation`, `risk`, `return`.
+- `Risk.tracking_error`, `Risk.worst_case_variance`.
+- Measures with constraints of their own, as `{ value; subject_to }`:
+  `Risk.max_drawdown`, `average_drawdown`, `cdar`, `evar`;
+  `Return.cumulative`.
+- `Risk.Value`: each scenario and path measure computed from numbers, for
+  reporting and as the reference in the tests.
+- `Cvx.power_pos x p`, `max(x, 0)^p`: a power that accepts a convex
+  argument. Used for lower partial moments of order above 2.
+
+### cvx-portfolio (milestone 1 of `.docs/specs/portfolio.md`)
+
+- New package `cvx-portfolio`, module `Portfolio`: portfolio terms as `cvx`
+  expressions and constraints, keeping the curvature types.
+- `Return.expected`; `Risk.variance`, `Risk.volatility`,
+  `Risk.factor_variance` (never forms the asset-by-asset matrix and stays a
+  QP); `Limit.budget`, `dollar_neutral`, `long_only`, `bounds`, `leverage`,
+  each named for infeasibility reports.
+- Tests: closed-form mean-variance answers on both solvers, the efficient
+  frontier from one compiled problem, a covariance that changes between
+  solves through parameter rows, and the programs the type checker must
+  accept and reject.
+
 ### Fixes from review
 
 - Infeasibility report: `"the domain of the objective"` is listed when the

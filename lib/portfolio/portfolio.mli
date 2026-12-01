@@ -1,0 +1,374 @@
+(** Portfolio optimization terms, as {!Cvx} expressions and constraints.
+
+    The library supplies terms; the caller combines them with [Cvx.minimize],
+    [Cvx.maximize] and the operators of [Cvx.Syntax]. Every term has the
+    curvature its mathematics gives it, so a problem that is not convex does
+    not compile.
+
+    Conventions:
+    - A weight vector [w] has one entry per asset, the fraction of portfolio
+      value held in it. A negative entry is a short position.
+    - Cash is not special. Add it as an asset with no risk if it is wanted.
+    - Returns are simple returns per period. *)
+
+open Cvx
+
+val exposures : loadings:float array array -> (yes, yes) t -> (_, _) t
+(** [Fᵀw], the exposure of the weights to each factor or sector, for loadings
+    with one row per asset and one column per factor: for a penalty on
+    exposure, or a limit on the risk it carries. {!Limit.exposure} and
+    {!Limit.neutral} are the plain limits.
+
+    @raise Invalid_argument if the dimensions disagree. *)
+
+module Return : sig
+  val expected : float array -> (yes, yes) t -> (_, _) t
+  (** [expected mu w] is [muᵀw]. *)
+
+  val scenarios : float array array -> (yes, yes) t -> (_, _) t
+  (** [scenarios r w] is [r w]: the portfolio return in each scenario, for a
+      matrix with one row per scenario and one column per asset. Its negation
+      is the vector of losses that the scenario risk measures take. *)
+
+  val cumulative : float array array -> (yes, yes) t -> (_, _) t
+  (** [cumulative r w] is the running sum of [scenarios r w], for rows in
+      time order: the path the drawdown measures take. Returns are added, not
+      compounded. *)
+
+  val expected_param : (yes, yes) t -> (yes, yes) t -> (_, _) t
+  (** [expected_param mu w] is [muᵀw] for a forecast [mu] that is a
+      parameter, so that it can change between solves. *)
+
+  val log_growth : float array array -> (yes, yes) t -> (no, _) t
+  (** [log_growth r w] is the mean of [log (1 + r w)] over the scenarios: the
+      growth rate of wealth that is reinvested. Maximizing it is the Kelly
+      criterion. Needs a solver with the exponential cone. *)
+
+  val worst_case_expected :
+    float array -> radius:float -> shape:Psd.t -> (yes, yes) t -> (no, yes) t
+  (** The least expected return over forecasts in an ellipsoid around [mu]:
+      [muᵀw - radius · sqrt (wᵀSw)] for the shape matrix [S]. Needs a solver
+      with the second-order cone.
+
+      @raise Invalid_argument if [radius] is negative or not finite. *)
+end
+
+module Risk : sig
+  val variance : Psd.t -> (yes, yes) t -> (_, no) t
+  (** [variance sigma w] is [wᵀΣw]. In an objective it keeps the problem a
+      quadratic program. *)
+
+  val volatility : Psd.t -> (yes, yes) t -> (_, no) t
+  (** [sqrt (wᵀΣw)]. Needs a solver with the second-order cone. *)
+
+  val factor_variance :
+    loadings:float array array ->
+    factor_cov:Psd.t ->
+    specific:float array ->
+    (yes, yes) t ->
+    (_, no) t
+  (** The variance under a factor model, [wᵀ(F Ω Fᵀ + D)w]:
+      - [loadings] is [F], one row per asset and one column per factor;
+      - [factor_cov] is [Ω];
+      - [specific] is the diagonal of [D], one variance per asset.
+
+      The asset-by-asset matrix is never formed.
+
+      @raise Invalid_argument
+        if the dimensions disagree, or a specific variance is negative or not
+        finite. *)
+
+  val tracking_error : Psd.t -> benchmark:float array -> (yes, yes) t -> (_, no) t
+  (** [(w - b)ᵀΣ(w - b)]: the variance of the return over the benchmark's. *)
+
+  val empirical_tracking_error :
+    float array array -> benchmark:float array -> (yes, yes) t -> (_, no) t
+  (** [empirical_tracking_error r ~benchmark w] is the mean squared
+      difference between the portfolio's return [r w] and the benchmark's, one
+      benchmark return per row of [r].
+
+      @raise Invalid_argument if the lengths disagree. *)
+
+  val worst_case_variance : Psd.t list -> (yes, yes) t -> (_, no) t
+  (** The largest of the variances under several covariance matrices.
+
+      @raise Invalid_argument on an empty list. *)
+
+  (** {2 Of scenario losses}
+
+      Each takes a vector with the loss in every scenario, all scenarios
+      equally likely: [neg (Return.scenarios r w)]. A measure that does not
+      decrease when a loss grows also accepts convex losses. *)
+
+  val mean_absolute_deviation : (yes, yes) t -> (_, no) t
+  (** The mean distance of a loss from the mean loss. *)
+
+  val semivariance : (yes, yes) t -> (_, no) t
+  (** The mean squared excess of a loss over the mean loss: the variance
+      counted on the bad side only. *)
+
+  val lower_partial_moment : order:float -> ?target:float -> (yes, _) t -> (_, no) t
+  (** The mean of [shortfall^order], where the shortfall is how far the
+      return falls below [target] (default 0), and zero when it does not.
+      Order 1 is linear and order 2 keeps an objective quadratic; any other
+      order needs a solver with the power cone.
+
+      @raise Invalid_argument if [order < 1] or a number is not finite. *)
+
+  val worst_case : (yes, _) t -> (_, no) t
+  (** The largest loss. *)
+
+  val cvar : level:float -> (yes, _) t -> (_, no) t
+  (** The conditional value at risk: the mean of the worst [1 - level] share
+      of the losses, so [~level:0.95] averages the worst 5%.
+
+      The expression contains a variable of its own, the threshold. It has
+      the stated value where the solver has a reason to make it small: in a
+      minimized objective, or in an upper bound that is active. Elsewhere it
+      is an upper bound on the measure; use {!Value.cvar} to report it. Each
+      call makes a new variable, so bind the result once.
+
+      @raise Invalid_argument if [level] is not strictly between 0 and 1. *)
+
+  (** {2 Measures with constraints of their own}
+
+      Some measures are the least value of an expression over extra
+      variables that must satisfy constraints. Such a measure comes as a
+      [value] to use like any convex expression and a constraint that must be
+      added to the problem. Without the constraint the value means nothing.
+
+      As with {!cvar}, the value is the measure where the solver has a reason
+      to make it small, and an upper bound on it elsewhere; each call makes
+      new variables. *)
+
+  type constrained = { value : (yes, no) t; subject_to : Constraint.t }
+
+  val drawdowns : (yes, yes) t -> constrained
+  (** The fall of a path from its running maximum, period by period, for a
+      path with one entry per period, such as {!Return.cumulative}: a vector,
+      for a limit on every period or as the losses of another measure. The
+      constraint is named ["drawdown"].
+
+      Each entry is no less than the true fall, and equal to it when
+      something pushes it down, which a limit from above or a measure that
+      is minimized does. *)
+
+  val max_drawdown : (yes, yes) t -> constrained
+  (** The largest fall of a path from its running maximum, for a path with
+      one entry per period, such as {!Return.cumulative}. The constraint is
+      named ["drawdown"]. *)
+
+  val average_drawdown : (yes, yes) t -> constrained
+  (** The mean fall of a path from its running maximum. *)
+
+  val cdar : level:float -> (yes, yes) t -> constrained
+  (** The conditional drawdown at risk: {!cvar} of the falls from the running
+      maximum.
+
+      @raise Invalid_argument if [level] is not strictly between 0 and 1. *)
+
+  val evar : level:float -> (yes, _) t -> constrained
+  (** The entropic value at risk of scenario losses: the tightest bound on
+      the value at risk that the moment generating function gives. It lies
+      between {!cvar} at the same level and the worst case. Needs a solver
+      with the exponential cone. The constraint is named ["evar"].
+
+      @raise Invalid_argument if [level] is not strictly between 0 and 1. *)
+
+  (** The same measures of given numbers, for reporting.
+
+      Each raises [Invalid_argument] on an empty array, and on the arguments
+      its counterpart above rejects. *)
+  module Value : sig
+    val mean_absolute_deviation : float array -> float
+    val semivariance : float array -> float
+    val lower_partial_moment : order:float -> ?target:float -> float array -> float
+    val worst_case : float array -> float
+    val cvar : level:float -> float array -> float
+    val max_drawdown : float array -> float
+    val average_drawdown : float array -> float
+    val cdar : level:float -> float array -> float
+
+    val evar : level:float -> float array -> float
+    (** Found by a one-dimensional search, to about ten digits. *)
+  end
+end
+
+(** Costs of trading and of holding. A trade vector [z] is the change in
+    weights, [w - w_prev]. Rates are per asset and must not be negative.
+
+    Each raises [Invalid_argument] if the number of rates is not the number of
+    assets, or a rate is negative or not finite. *)
+module Cost : sig
+  val linear : rate:float array -> (yes, yes) t -> (_, no) t
+  (** [Σ aᵢ|zᵢ|]: half the bid-ask spread, and commissions. *)
+
+  val market_impact :
+    ?coefficient:float -> sigma:float array -> volume:float array -> (yes, yes) t -> (_, no) t
+  (** [Σ b σᵢ |zᵢ|^(3/2) / vᵢ^(1/2)]: the price moved by the trade itself.
+      [sigma] is each asset's volatility over the period and [volume] its
+      traded volume as a multiple of the portfolio value; [coefficient] is
+      [b], 1 by default. Needs a solver with the power cone.
+
+      @raise Invalid_argument also if a volume is not positive. *)
+
+  val quadratic : rate:float array -> (yes, yes) t -> (_, no) t
+  (** [Σ cᵢzᵢ²]. Keeps an objective quadratic. *)
+
+  val borrow : rate:float array -> (yes, yes) t -> (_, no) t
+  (** [Σ sᵢ max(-wᵢ, 0)]: the fee for holding short positions. *)
+
+  val turnover : (yes, yes) t -> (_, no) t
+  (** [‖z‖₁ / 2]: the share of the portfolio that changes hands. This is
+      Boyd's definition; a limit written on [‖z‖₁] itself is twice as
+      large. *)
+end
+
+(** Constraints on a weight vector. Each carries a name, which is what an
+    infeasible problem reports. *)
+module Limit : sig
+  val budget : (yes, yes) t -> Constraint.t
+  (** The weights sum to one. Named ["budget"]. *)
+
+  val dollar_neutral : (yes, yes) t -> Constraint.t
+  (** The weights sum to zero. Named ["dollar neutral"]. *)
+
+  val long_only : (yes, yes) t -> Constraint.t
+  (** No short positions. Named ["long only"]. *)
+
+  val bounds : lower:float array -> upper:float array -> (yes, yes) t -> Constraint.t
+  (** A lower and an upper limit per asset. Named ["lower bound"] and
+      ["upper bound"]. *)
+
+  val leverage : (yes, yes) t -> float -> Constraint.t
+  (** [leverage w l] is [‖w‖₁ ≤ l]: long plus short positions are at most [l]
+      times the portfolio value. Every entry of [w] counts: where one of
+      them is cash, pass the others with [Cvx.slice]. Named ["leverage"]. *)
+
+  val concentration : (yes, yes) t -> largest:int -> at_most:float -> Constraint.t
+  (** The [largest] biggest positions, long or short, add up to [at_most] at
+      the most: the sum is over [|w|]. For the largest signed weights, which
+      differs when there are short positions, use [Cvx.sum_largest w].
+      Named ["concentration"]. *)
+
+  val exposure :
+    loadings:float array array ->
+    lower:float array ->
+    upper:float array ->
+    (yes, yes) t ->
+    Constraint.t
+  (** Limits on [Fᵀw], the exposure to each factor or sector, for loadings
+      with one row per asset and one column per factor. Named
+      ["lower exposure"] and ["upper exposure"]. *)
+
+  val neutral : loadings:float array array -> (yes, yes) t -> Constraint.t
+  (** No exposure to any of the factors: [Fᵀw = 0]. Named ["neutral"]. *)
+
+  val beta_neutral : Psd.t -> benchmark:float array -> (yes, yes) t -> Constraint.t
+  (** No covariance with the benchmark portfolio: [bᵀΣw = 0]. Named
+      ["beta neutral"]. *)
+
+  val turnover : (yes, yes) t -> at_most:float -> Constraint.t
+  (** [turnover z ~at_most] limits {!Cost.turnover} of the trades. Named
+      ["turnover"]. *)
+
+  val participation : (yes, yes) t -> volume:float array -> at_most:float -> Constraint.t
+  (** [|zᵢ| ≤ at_most · volumeᵢ]: no trade is more than a share of the
+      asset's traded volume. Named ["participation"]. *)
+
+  val risk : (yes, _) t -> at_most:float -> Constraint.t
+  (** An upper limit on any convex risk measure. Named ["risk"]. *)
+
+  val return : (_, yes) t -> at_least:float -> Constraint.t
+  (** A lower limit on any concave return. Named ["return"]. *)
+end
+
+(** Problems that are convex only after a change of variables. Each comes as
+    the problem to solve and a function that reads the weights from its
+    solution, since the variable solved for is not the weight vector. *)
+module Formulation : sig
+  type t = { problem : Problem.t; weights : Solution.t -> float array }
+
+  (** The limits that survive the change of variables in {!max_sharpe}. *)
+  type limit =
+    | Long_only
+    | Lower of float array  (** a lower limit per asset *)
+    | Upper of float array  (** an upper limit per asset *)
+    | Leverage of float  (** as {!Limit.leverage} *)
+    | Return_at_least of float  (** a floor on the expected return [muᵀw] *)
+    | Exposure of { loadings : float array array; lower : float array; upper : float array }
+        (** as {!Limit.exposure}; equal limits of zero make the portfolio
+            neutral *)
+
+  val max_sharpe : ?risk_free:float -> ?limits:limit list -> mu:float array -> Psd.t -> t
+  (** The fully invested portfolio with the largest ratio of expected return
+      above [risk_free] (default 0) to volatility.
+
+      The problem is infeasible when no portfolio within the limits earns
+      more than the risk-free return.
+
+      [weights] raises [Invalid_argument] if the solution cannot be scaled to
+      weights that sum to one, which happens when the best ratio is only
+      approached by ever more leveraged portfolios.
+
+      @raise Invalid_argument if the dimensions disagree. *)
+
+  val risk_parity : ?budgets:float array -> Psd.t -> t
+  (** The long-only, fully invested portfolio in which the assets contribute
+      to the variance in proportion to [budgets]: with budgets that sum to
+      one, [wᵢ(Σw)ᵢ = bᵢ wᵀΣw]. Equal shares by default. Needs a solver with
+      the exponential cone.
+
+      @raise Invalid_argument
+        if the dimensions disagree or a budget is not positive. *)
+end
+
+(** Trading over several periods at once, after Boyd et al.: choose the
+    weights of every period ahead so that the forecast returns less the
+    penalties are as large as possible, execute the first trade, and solve
+    again next period with new forecasts.
+
+    The problem is compiled once. The current holdings and the forecast of
+    each period are parameters. *)
+module Multi_period : sig
+  type t
+
+  val create :
+    assets:int ->
+    horizon:int ->
+    ?penalty:(period:int -> weights:(yes, yes) Cvx.t -> trades:(yes, yes) Cvx.t -> (yes, no) Cvx.t) ->
+    ?limits:
+      (period:int -> weights:(yes, yes) Cvx.t -> trades:(yes, yes) Cvx.t -> Constraint.t list) ->
+    unit ->
+    t
+  (** Maximizes, summed over the periods, the forecast return of the weights
+      less [penalty], subject to the weights of every period summing to one
+      (named ["budget"]) and to [limits].
+
+      Both functions are called once per period, numbered from 0, with that
+      period's weights and its trades: the change from the period before, or
+      from the current holdings in period 0. [penalty] is where risk, trading
+      costs and holding costs go, each already multiplied by its weight. A
+      target for the end of the horizon is a limit on the last period.
+
+      @raise Invalid_argument if [assets] or [horizon] is less than 1. *)
+
+  val problem : t -> Problem.t
+
+  val bind : t -> holdings:float array -> forecasts:float array array -> Param.binding list
+  (** The parameter values for one solve: the current weights, and one row of
+      forecast returns per period.
+
+      @raise Invalid_argument if a dimension disagrees. *)
+
+  val plan : t -> Solution.t -> float array array
+  (** The weights of every period, first period first. *)
+
+  val first_trade : t -> Solution.t -> float array
+  (** The trade to execute now: the first period's weights less the
+      holdings. *)
+
+  val shifted : t -> Solution.t -> Solution.t
+  (** The solution with its plan moved one period on, the last period
+      repeated: the warm start for the next period's solve. *)
+end

@@ -1,5 +1,6 @@
 (executables
  (names lasso mpc trading)
+ (modules lasso mpc trading)
  (libraries cvx cvx-osqp cvx-scs))
 
 ; Running them is part of the test suite, so the examples cannot rot.
@@ -11,3 +12,14 @@
    (run ./lasso.exe)
    (run ./mpc.exe)
    (run ./trading.exe))))
+
+(executable
+ (name portfolio)
+ (modules portfolio)
+ (libraries cvx cvx-portfolio cvx-osqp cvx-scs))
+
+(rule
+ (alias runtest)
+ (package cvx-portfolio)
+ (action
+  (run ./portfolio.exe)))

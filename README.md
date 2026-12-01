@@ -80,6 +80,47 @@ Things to know:
   Elements of `var_seq` do not need this.
 - Dimension mismatches raise `Invalid_argument` when the expression is built.
 
+## Portfolio optimization
+
+`cvx-portfolio` supplies portfolio terms as `cvx` expressions and
+constraints, so the curvature checks still apply: maximizing a risk measure
+does not compile.
+
+```ocaml
+open Cvx
+open Cvx.Syntax
+open Portfolio
+
+let w = var ~name:"w" n
+let gamma = Nonneg.param "gamma"
+
+let problem =
+  maximize
+    (Return.expected mu w - (gamma * Risk.variance sigma w))
+    ~subject_to:[ Limit.budget w; Limit.long_only w; Limit.leverage w 1.5 ]
+```
+
+What it has:
+
+- **Returns:** expected, per scenario, cumulative, log growth (Kelly), worst
+  case over an ellipsoid of forecasts.
+- **Risk:** variance, volatility, factor-model variance, tracking error,
+  worst-case variance; on scenarios, mean absolute deviation, semivariance,
+  lower partial moments, worst case, CVaR, EVaR; on a path, the drawdown of
+  every period, maximum and average drawdown and CDaR.
+- **Costs:** linear, market impact (3/2 power), quadratic, borrowing,
+  turnover.
+- **Limits:** budget, dollar neutral, long only, bounds, leverage,
+  concentration, factor exposure and neutrality, beta neutrality, turnover,
+  participation, and a limit on any risk or return. Each has a name, which
+  is what an infeasible problem reports.
+- **Formulations:** maximum Sharpe ratio and risk parity, which need a
+  change of variables.
+- **Multi-period trading:** compiled once, re-solved each period with new
+  holdings and forecasts.
+
+Estimating the inputs and backtesting are not part of it.
+
 ## Using a solver directly
 
 The solver wrappers can also be used without the DSL.

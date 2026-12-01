@@ -1,0 +1,476 @@
+open Cvx
+
+let invalid fmt = Printf.ksprintf invalid_arg fmt
+
+(* diag(f(rate)) x, for a nonnegative rate per entry of x. *)
+let weighted name ?(by = Fun.id) rate x =
+  let n = dim x in
+  if Array.length rate <> n then
+    invalid "%s: %d rates for %d assets" name (Array.length rate) n;
+  Array.iteri
+    (fun i r ->
+      if not (Float.is_finite r && r >= 0.0) then
+        invalid "%s: the rate of asset %d is %g" name i r)
+    rate;
+  mul (sparse (Sparse.Csc.of_triplets ~nrows:n ~ncols:n (List.init n (fun i -> (i, i, by rate.(i)))))) x
+
+(* Fᵀw, for loadings F with a row per asset and a column per factor. *)
+let exposures_of name loadings w =
+  let n = dim w in
+  if Array.length loadings <> n then
+    invalid "%s: %d rows of loadings for %d assets" name (Array.length loadings) n;
+  let k = if n = 0 then 0 else Array.length loadings.(0) in
+  Array.iteri
+    (fun i row ->
+      if Array.length row <> k then
+        invalid "%s: asset %d has %d loadings for %d factors" name i (Array.length row) k)
+    loadings;
+  mul (mat (Array.init k (fun a -> Array.init n (fun i -> loadings.(i).(a))))) w
+
+let exposures ~loadings w = exposures_of "exposures" loadings w
+
+(* sqrt (wᵀ sigma w), as ‖Fw‖ for F with FᵀF = sigma. *)
+let root_norm sigma w =
+  let rows = Psd.factor sigma in
+  let entries =
+    List.concat
+      (List.mapi (fun i row -> List.map (fun (j, v) -> (i, j, v)) row) (Array.to_list rows))
+  in
+  let factor =
+    Sparse.Csc.of_triplets ~nrows:(Array.length rows) ~ncols:(Psd.dim sigma) entries
+  in
+  norm2 (mul (sparse factor) w)
+
+module Return = struct
+  let expected mu w = dot mu w
+  let scenarios r w = mul (mat r) w
+  let cumulative r w = cumsum (scenarios r w)
+  let expected_param mu w = dot_param mu w
+
+  let log_growth r w =
+    scale_nonneg
+      (nonneg (1.0 /. float_of_int (Array.length r)))
+      (sum (log (add (const 1.0) (scenarios r w))))
+
+  let worst_case_expected mu ~radius ~shape w =
+    sub (dot mu w) (scale_nonneg (nonneg radius) (root_norm shape w))
+end
+
+module Risk = struct
+  let variance sigma w = quad_form w sigma
+
+  let volatility = root_norm
+
+  let factor_variance ~loadings ~factor_cov ~specific w =
+    let name = "Risk.factor_variance" in
+    let exposure = exposures_of name loadings w in
+    if dim exposure <> Psd.dim factor_cov then
+      invalid "%s: %d loadings per asset for %d factors" name (dim exposure)
+        (Psd.dim factor_cov);
+    add (quad_form exposure factor_cov)
+      (sum_squares (weighted name ~by:Float.sqrt specific w))
+
+  let tracking_error sigma ~benchmark w = variance sigma (sub w (vec benchmark))
+
+  let empirical_tracking_error r ~benchmark w =
+    let periods = Array.length r in
+    if Array.length benchmark <> periods then
+      invalid "Risk.empirical_tracking_error: %d benchmark returns for %d periods"
+        (Array.length benchmark) periods;
+    scale_nonneg
+      (nonneg (1.0 /. float_of_int periods))
+      (sum_squares (sub (mul (mat r) w) (vec benchmark)))
+
+  let worst_case_variance sigmas w =
+    if sigmas = [] then invalid "Risk.worst_case_variance: no covariance matrices";
+    max (concat (List.map (fun sigma -> variance sigma w) sigmas))
+
+  let check_order order =
+    if not (Float.is_finite order && order >= 1.0) then
+      invalid "Risk.lower_partial_moment: order %g, expected a finite number >= 1" order
+
+  let check_level level =
+    if not (level > 0.0 && level < 1.0) then
+      invalid "Risk.cvar: level %g, expected a number strictly between 0 and 1" level
+
+  (* The mean of the entries of a convex expression. *)
+  let mean_of count e = scale_nonneg (nonneg (1.0 /. float_of_int count)) e
+  let centred losses = sub losses (scale (1.0 /. float_of_int (dim losses)) (sum losses))
+
+  let mean_absolute_deviation losses = mean_of (dim losses) (norm1 (centred losses))
+  let semivariance losses = mean_of (dim losses) (sum_squares_pos (centred losses))
+
+  let lower_partial_moment ~order ?(target = 0.0) losses =
+    check_order order;
+    let shortfall = add losses (const target) in
+    mean_of (dim losses)
+      (if order = 1.0 then sum (pos shortfall)
+       else if order = 2.0 then sum_squares_pos shortfall
+       else sum (power_pos shortfall order))
+
+  let worst_case losses = max losses
+
+  (* Rockafellar and Uryasev: the minimum over the threshold of
+     threshold + mean (loss - threshold)₊ / (1 - level). *)
+  let cvar ~level losses =
+    check_level level;
+    let threshold = var ~name:"cvar threshold" 1 in
+    let tail = 1.0 /. ((1.0 -. level) *. float_of_int (dim losses)) in
+    add threshold (scale_nonneg (nonneg tail) (sum (pos (sub losses threshold))))
+
+  type constrained = { value : (yes, no) t; subject_to : Constraint.t }
+
+  (* How far each point of the path is below a ceiling that starts at the
+     path and never falls. The ceiling is the running maximum when it is
+     pushed down as far as it goes. *)
+  let drawdowns (path : (yes, yes) t) =
+    let periods = dim path in
+    let ceiling = var ~name:"running maximum" periods in
+    let rising =
+      if periods = 1 then []
+      else
+        [
+          ge
+            (slice ceiling ~pos:1 ~len:(periods - 1))
+            (slice ceiling ~pos:0 ~len:(periods - 1));
+        ]
+    in
+    {
+      value = affine (sub ceiling path);
+      subject_to =
+        Constraint.all (List.map (Constraint.named "drawdown") (ge ceiling path :: rising));
+    }
+
+  let max_drawdown path =
+    let falls = drawdowns path in
+    { falls with value = max falls.value }
+
+  let average_drawdown path =
+    let falls = drawdowns path in
+    { falls with value = scale_nonneg (nonneg (1.0 /. float_of_int (dim path))) (sum falls.value) }
+
+  let cdar ~level path =
+    let falls = drawdowns path in
+    { falls with value = cvar ~level falls.value }
+
+  (* The infimum over t > 0 of t log (mean exp (loss / t)) - t log (1 - level).
+     With s >= t log sum exp (loss / t), which holds when there are u with
+     loss_i - s <= t log (u_i / t) and sum u <= t, it is s - t log (count (1 - level)). *)
+  let evar ~level losses =
+    check_level level;
+    let count = dim losses in
+    let s = var ~name:"evar bound" 1 and t = var ~name:"evar scale" 1 in
+    let u = var ~name:"evar shares" count in
+    {
+      value = sub s (scale (Float.log (float_of_int count *. (1.0 -. level))) t);
+      subject_to =
+        Constraint.all
+          (List.map (Constraint.named "evar")
+             [ le (sub losses s) (neg (rel_entr t u)); le (sum u) t ]);
+    }
+
+  module Value = struct
+    let checked name losses =
+      if Array.length losses = 0 then invalid "Risk.Value.%s: no losses" name;
+      float_of_int (Array.length losses)
+
+    let total = Array.fold_left ( +. ) 0.0
+    let mean_by f losses = total (Array.map f losses) /. float_of_int (Array.length losses)
+
+    let mean_absolute_deviation losses =
+      let count = checked "mean_absolute_deviation" losses in
+      let mean = total losses /. count in
+      mean_by (fun l -> Float.abs (l -. mean)) losses
+
+    let semivariance losses =
+      let count = checked "semivariance" losses in
+      let mean = total losses /. count in
+      mean_by (fun l -> Float.pow (Float.max 0.0 (l -. mean)) 2.0) losses
+
+    let lower_partial_moment ~order ?(target = 0.0) losses =
+      check_order order;
+      ignore (checked "lower_partial_moment" losses);
+      mean_by (fun l -> Float.pow (Float.max 0.0 (l +. target)) order) losses
+
+    let worst_case losses =
+      ignore (checked "worst_case" losses);
+      Array.fold_left Float.max Float.neg_infinity losses
+
+    (* The worst (1 - level) * count losses, the last of them counted in
+       part when that number is not whole. *)
+    let cvar ~level losses =
+      check_level level;
+      let count = checked "cvar" losses in
+      let sorted = Array.copy losses in
+      Array.sort (fun a b -> Float.compare b a) sorted;
+      let tail = (1.0 -. level) *. count in
+      let whole = Stdlib.min (Array.length losses) (int_of_float tail) in
+      let part = tail -. float_of_int whole in
+      let sum = ref 0.0 in
+      for i = 0 to whole - 1 do
+        sum := !sum +. sorted.(i)
+      done;
+      if whole < Array.length losses then sum := !sum +. (part *. sorted.(whole));
+      !sum /. tail
+
+    let falls name path =
+      ignore (checked name path);
+      let ceiling = ref Float.neg_infinity in
+      Array.map
+        (fun level ->
+          ceiling := Float.max !ceiling level;
+          !ceiling -. level)
+        path
+
+    let max_drawdown path = worst_case (falls "max_drawdown" path)
+
+    let average_drawdown path =
+      total (falls "average_drawdown" path) /. float_of_int (Array.length path)
+
+    let cdar ~level path = cvar ~level (falls "cdar" path)
+
+    (* The function of t above is convex, so it has one valley. Searched by
+       golden section over log t, between scales far below and far above the
+       spread of the losses. *)
+    let evar ~level losses =
+      check_level level;
+      let count = checked "evar" losses in
+      let worst = worst_case losses in
+      let spread = worst -. Array.fold_left Float.min Float.infinity losses in
+      if spread = 0.0 then worst
+      else
+        let at log_t =
+          let t = Float.exp log_t in
+          (* t log mean exp (loss / t), with the largest term taken out. *)
+          let sum = total (Array.map (fun l -> Float.exp ((l -. worst) /. t)) losses) in
+          worst +. (t *. Float.log (sum /. count)) -. (t *. Float.log (1.0 -. level))
+        in
+        let ratio = (Float.sqrt 5.0 -. 1.0) /. 2.0 in
+        let rec search lo hi steps =
+          if steps = 0 then at ((lo +. hi) /. 2.0)
+          else
+            let a = hi -. (ratio *. (hi -. lo)) and b = lo +. (ratio *. (hi -. lo)) in
+            if at a <= at b then search lo b (steps - 1) else search a hi (steps - 1)
+        in
+        Float.min worst
+          (search (Float.log (spread *. 1e-6)) (Float.log (spread *. 1e6)) 200)
+  end
+end
+
+module Cost = struct
+  let linear ~rate z = norm1 (weighted "Cost.linear" rate z)
+  let quadratic ~rate z = sum_squares (weighted "Cost.quadratic" ~by:Float.sqrt rate z)
+  let borrow ~rate w = sum (neg_part (weighted "Cost.borrow" rate w))
+  let turnover z = scale_nonneg (nonneg 0.5) (norm1 z)
+
+  (* sum_i c_i |z_i|^(3/2) with c_i = coefficient * sigma_i / sqrt volume_i,
+     written as sum_i |c_i^(2/3) z_i|^(3/2). *)
+  let market_impact ?(coefficient = 1.0) ~sigma ~volume z =
+    let name = "Cost.market_impact" in
+    let n = dim z in
+    if Array.length sigma <> n || Array.length volume <> n then
+      invalid "%s: %d volatilities and %d volumes for %d assets" name (Array.length sigma)
+        (Array.length volume) n;
+    Array.iteri
+      (fun i v ->
+        if not (Float.is_finite v && v > 0.0) then
+          invalid "%s: the volume of asset %d is %g" name i v)
+      volume;
+    let rate = Array.mapi (fun i s -> coefficient *. s /. Float.sqrt volume.(i)) sigma in
+    sum (power_abs (weighted name ~by:(fun c -> Float.pow c (2.0 /. 3.0)) rate z) 1.5)
+end
+
+module Limit = struct
+  let named = Constraint.named
+  let budget w = named "budget" (eq (sum w) (const 1.0))
+  let dollar_neutral w = named "dollar neutral" (eq (sum w) (const 0.0))
+  let long_only w = named "long only" (ge w (const 0.0))
+
+  let bounds ~lower ~upper w =
+    Constraint.all
+      [ named "lower bound" (ge w (vec lower)); named "upper bound" (le w (vec upper)) ]
+
+  let leverage w l = named "leverage" (le (norm1 w) (const l))
+
+  let concentration w ~largest ~at_most =
+    named "concentration" (le (sum_largest (abs w) largest) (const at_most))
+
+  let exposure ~loadings ~lower ~upper w =
+    let e = exposures_of "Limit.exposure" loadings w in
+    Constraint.all
+      [ named "lower exposure" (ge e (vec lower)); named "upper exposure" (le e (vec upper)) ]
+
+  let neutral ~loadings w =
+    named "neutral" (eq (exposures_of "Limit.neutral" loadings w) (const 0.0))
+
+  (* bᵀΣw = 0 *)
+  let beta_neutral sigma ~benchmark w =
+    let n = Psd.dim sigma in
+    if Array.length benchmark <> n then
+      invalid "Limit.beta_neutral: a benchmark of %d weights for %d assets"
+        (Array.length benchmark) n;
+    let m = Psd.to_matrix sigma in
+    let covariance =
+      Array.init n (fun j ->
+          let total = ref 0.0 in
+          Array.iteri (fun i b -> total := !total +. (b *. m.(i).(j))) benchmark;
+          !total)
+    in
+    named "beta neutral" (eq (dot covariance w) (const 0.0))
+
+  let turnover z ~at_most = named "turnover" (le (Cost.turnover z) (const at_most))
+
+  let participation z ~volume ~at_most =
+    if not (Float.is_finite at_most && at_most >= 0.0) then
+      invalid "Limit.participation: a share of %g" at_most;
+    named "participation" (le (abs z) (vec (Array.map (fun v -> at_most *. v) volume)))
+
+  let risk e ~at_most = named "risk" (le e (const at_most))
+  let return e ~at_least = named "return" (ge e (const at_least))
+end
+
+module Formulation = struct
+  type t = { problem : Problem.t; weights : Solution.t -> float array }
+  type limit =
+    | Long_only
+    | Lower of float array
+    | Upper of float array
+    | Leverage of float
+    | Return_at_least of float
+    | Exposure of { loadings : float array array; lower : float array; upper : float array }
+
+  (* x / sum x *)
+  let normalized name sol x =
+    let x = Solution.value sol x in
+    let total = Array.fold_left ( +. ) 0.0 x in
+    if not (total > 1e-12) then
+      invalid "Formulation.%s: the solution has no positive total to scale to weights" name;
+    Array.map (fun v -> v /. total) x
+
+  (* With y = w / (excess return of w), the ratio is largest where yᵀΣy is
+     smallest subject to (mu - r)ᵀy = 1. The scale sum y stands in for 1 in
+     every limit, which is why only limits that scale with w are taken. *)
+  let max_sharpe ?(risk_free = 0.0) ?(limits = []) ~mu sigma =
+    let n = Psd.dim sigma in
+    if Array.length mu <> n then
+      invalid "Formulation.max_sharpe: %d expected returns for %d assets" (Array.length mu) n;
+    let y = var ~name:"scaled weights" n in
+    let total = sum y in
+    let scaled bound = mul (mat (Array.map (fun b -> [| b |]) bound)) total in
+    let times bound =
+      if Array.length bound <> n then
+        invalid "Formulation.max_sharpe: a limit of %d entries for %d assets"
+          (Array.length bound) n;
+      scaled bound
+    in
+    let limit = function
+      | Long_only -> Constraint.named "long only" (ge y (const 0.0))
+      | Lower bound -> Constraint.named "lower bound" (ge y (times bound))
+      | Upper bound -> Constraint.named "upper bound" (le y (times bound))
+      | Leverage l -> Constraint.named "leverage" (le (norm1 y) (scale l total))
+      | Return_at_least floor ->
+          Constraint.named "return" (ge (dot mu y) (scale floor total))
+      | Exposure { loadings; lower; upper } ->
+          let exposure = exposures_of "Formulation.max_sharpe" loadings y in
+          let factors = dim exposure in
+          if Array.length lower <> factors || Array.length upper <> factors then
+            invalid "Formulation.max_sharpe: %d lower and %d upper limits for %d factors"
+              (Array.length lower) (Array.length upper) factors;
+          Constraint.all
+            [
+              Constraint.named "lower exposure" (ge exposure (scaled lower));
+              Constraint.named "upper exposure" (le exposure (scaled upper));
+            ]
+    in
+    {
+      problem =
+        minimize (quad_form y sigma)
+          ~subject_to:
+            (Constraint.named "excess return"
+               (eq (dot (Array.map (fun m -> m -. risk_free) mu) y) (const 1.0))
+            :: Constraint.named "scale" (ge total (const 0.0))
+            :: List.map limit limits);
+      weights = (fun sol -> normalized "max_sharpe" sol y);
+    }
+
+  (* Spinu's form: at the minimum of xᵀΣx / 2 - sum b_i log x_i,
+     x_i (Σx)_i = b_i for every asset. *)
+  let risk_parity ?budgets sigma =
+    let n = Psd.dim sigma in
+    let budgets =
+      match budgets with None -> Array.make n (1.0 /. float_of_int n) | Some b -> b
+    in
+    if Array.length budgets <> n then
+      invalid "Formulation.risk_parity: %d budgets for %d assets" (Array.length budgets) n;
+    Array.iteri
+      (fun i b ->
+        if not (Float.is_finite b && b > 0.0) then
+          invalid "Formulation.risk_parity: the budget of asset %d is %g" i b)
+      budgets;
+    let x = var ~name:"scaled weights" n in
+    {
+      problem =
+        minimize
+          (sub
+             (scale_nonneg (nonneg 0.5) (quad_form x sigma))
+             (sum_for n (fun i -> scale_nonneg (nonneg budgets.(i)) (log (index x i)))));
+      weights = (fun sol -> normalized "risk_parity" sol x);
+    }
+end
+
+module Multi_period = struct
+  type t = {
+    problem : Problem.t;
+    holdings : (yes, yes) Cvx.t;
+    forecasts : (yes, yes) Cvx.t array;
+    plan : (yes, yes) Cvx.t array;
+  }
+
+  let create ~assets ~horizon ?penalty ?limits () =
+    if assets < 1 || horizon < 1 then
+      invalid "Multi_period.create: %d assets over %d periods" assets horizon;
+    let holdings = param "holdings" assets in
+    let forecasts =
+      Array.init horizon (fun t -> param (Printf.sprintf "forecast %d" t) assets)
+    in
+    let weights = var_seq ~name:"weights" horizon assets in
+    let plan = Array.init horizon (get weights) in
+    let trades t = sub plan.(t) (if t = 0 then holdings else plan.(t - 1)) in
+    let gain t =
+      let forecast = dot_param forecasts.(t) plan.(t) in
+      match penalty with
+      | None -> forecast
+      | Some penalty -> sub forecast (penalty ~period:t ~weights:plan.(t) ~trades:(trades t))
+    in
+    let limited t =
+      Constraint.named "budget" (eq (sum plan.(t)) (const 1.0))
+      ::
+      (match limits with
+      | None -> []
+      | Some limits -> limits ~period:t ~weights:plan.(t) ~trades:(trades t))
+    in
+    {
+      problem = maximize (sum_for horizon gain) ~subject_to:[ for_all horizon limited ];
+      holdings;
+      forecasts;
+      plan;
+    }
+
+  let problem t = t.problem
+
+  let bind t ~holdings ~forecasts =
+    if Array.length forecasts <> Array.length t.forecasts then
+      invalid "Multi_period.bind: %d forecasts for %d periods" (Array.length forecasts)
+        (Array.length t.forecasts);
+    Cvx.bind t.holdings holdings
+    :: Array.to_list (Array.map2 Cvx.bind t.forecasts forecasts)
+
+  let plan t sol = Array.map (Solution.value sol) t.plan
+  let first_trade t sol = Solution.value sol (sub t.plan.(0) t.holdings)
+
+  let shifted t sol =
+    let last = Array.length t.plan - 1 in
+    Solution.with_values sol
+      (List.init (last + 1) (fun period ->
+           (t.plan.(period), Solution.value sol t.plan.(Stdlib.min last (period + 1)))))
+end

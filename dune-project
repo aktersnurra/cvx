@@ -56,3 +56,18 @@
   (hegel :with-test))
  (tags
   (optimization "conic-programming" scs)))
+
+(package
+ (name cvx-portfolio)
+ (synopsis "Portfolio optimization on cvx")
+ (description
+  "Risk measures, costs, constraints and formulations for convex portfolio optimization, as cvx expressions. Solvers are separate packages.")
+ (depends
+  (ocaml (>= 5.3))
+  (cvx (= :version))
+  (cvx-osqp (and (= :version) :with-test))
+  (cvx-scs (and (= :version) :with-test))
+  (alcotest :with-test)
+  (hegel :with-test))
+ (tags
+  (optimization portfolio finance)))
