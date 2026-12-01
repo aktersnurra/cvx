@@ -623,6 +623,56 @@ module Estimate : sig
       @raise Invalid_argument
         if [factors] is less than 1 or more than the number of assets. *)
   val factor_model : factors:int -> Psd.t -> factor_model
+
+  (** [risk_aversion · Σ · market]: the expected returns under which the market
+      portfolio is the best one for an investor who maximizes
+      [μᵀw − (risk_aversion / 2) wᵀΣw]. They are returns over the rate cash
+      earns. The prior of {!black_litterman}.
+
+      @raise Invalid_argument
+        if [market] is not one finite weight per asset, or [risk_aversion] is
+        not finite. *)
+  val implied_returns : risk_aversion:float -> market:float array -> Psd.t -> float array
+
+  type posterior =
+    { mean : float array
+    ; covariance : Psd.t
+    }
+
+  (** Black and Litterman's expected returns: a prior moved towards views.
+
+      [views] has one row per view and one column per asset, and [targets] one
+      number per view: the view is that the returns weighted by the row come
+      to the target. A row with a single 1 says what an asset returns; a row
+      with a 1 and a -1 says by how much one asset beats another.
+
+      The prior mean is uncertain with covariance [tau · Σ], [tau] being 0.05
+      unless given. The views are uncertain with covariance [uncertainty],
+      one row and column per view; unless given, each view is as uncertain as
+      the prior is about the same thing, and independent of the others (He and
+      Litterman's choice: the diagonal of [P · tau Σ · Pᵀ]). With that choice
+      the mean does not depend on [tau]. A view with no uncertainty is met
+      exactly.
+
+      The mean is
+      [prior + tau Σ Pᵀ (P tau Σ Pᵀ + Ω)⁻¹ (targets − P · prior)]. The
+      covariance is that of the returns given the views: [Σ] plus what is
+      left of the uncertainty about the mean,
+      [tau Σ − tau Σ Pᵀ (P tau Σ Pᵀ + Ω)⁻¹ P tau Σ]. With no views these are
+      the prior and [(1 + tau) Σ].
+
+      @raise Invalid_argument
+        if [tau] is not positive, a length disagrees, an entry is not finite,
+        or a view held with certainty repeats what the views before it say or
+        is about nothing. *)
+  val black_litterman
+    :  ?tau:float
+    -> ?uncertainty:Psd.t
+    -> prior:float array
+    -> views:float array array
+    -> targets:float array
+    -> Psd.t
+    -> posterior
 end
 
 (** Running a policy over a history of returns: what it would have held, traded,

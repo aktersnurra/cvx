@@ -200,6 +200,68 @@ let test_small_variances () =
   Alcotest.(check (float 1e-12)) "the large one" 1. model.(0).(0)
 ;;
 
+(* Black and Litterman, against numpy and PyPortfolioOpt, which agree. The
+   posterior there is written the other way round from the code here:
+
+     prec = inv(tau S) + P.T inv(Om) P
+     mu = solve(prec, inv(tau S) pi + P.T inv(Om) q)
+     cov = S + inv(prec)
+
+   The market holds 0.5, 0.3 and 0.2, with risk aversion 2.5 and tau 0.05.
+   Two views: the third asset beats the second by 0.02, and the first
+   returns 0.01. *)
+let market = [| 0.5; 0.3; 0.2 |]
+let views = [| [| 0.; -1.; 1. |]; [| 1.; 0.; 0. |] |]
+let targets = [| 0.02; 0.01 |]
+
+let test_implied_returns () =
+  close_arr
+    "implied by the market"
+    [| 0.0010375; 0.005345; 0.0151525 |]
+    (Estimate.implied_returns ~risk_aversion:2.5 ~market (Estimate.covariance returns))
+;;
+
+let test_black_litterman () =
+  let sigma = Estimate.covariance returns in
+  let prior = Estimate.implied_returns ~risk_aversion:2.5 ~market sigma in
+  let p = Estimate.black_litterman ~prior ~views ~targets sigma in
+  close_arr "mean" [| 0.00518376631; 0.016024130705; 0.043555810501 |] p.mean;
+  close_mat
+    "covariance"
+    [| [| 0.000139632299; 0.000413258115; 0.001140065704 |]
+     ; [| 0.000413258115; 0.002363408228; 0.006350459105 |]
+     ; [| 0.001140065704; 0.006350459105; 0.018569004312 |]
+    |]
+    (Cvx.Psd.to_matrix p.covariance);
+  let uncertainty = Cvx.Psd.of_matrix [| [| 4e-4; 1e-4 |]; [| 1e-4; 9e-4 |] |] in
+  let p = Estimate.black_litterman ~uncertainty ~prior ~views ~targets sigma in
+  close_arr
+    "mean, with the uncertainty given"
+    [| 0.001498738465; 0.007720755731; 0.022377792635 |]
+    p.mean;
+  close_mat
+    "covariance, with the uncertainty given"
+    [| [| 0.000141899958; 0.000418292659; 0.001152840942 |]
+     ; [| 0.000418292659; 0.002374291497; 0.006377815131 |]
+     ; [| 0.001152840942; 0.006377815131; 0.018637529191 |]
+    |]
+    (Cvx.Psd.to_matrix p.covariance);
+  (* tau scales the default uncertainty with the prior's, so it leaves the
+     mean alone. *)
+  let other = Estimate.black_litterman ~tau:0.5 ~prior ~views ~targets sigma in
+  close_arr
+    "the mean does not depend on tau"
+    [| 0.00518376631; 0.016024130705; 0.043555810501 |]
+    other.mean;
+  (* No views: the prior, and its own uncertainty on top of the covariance. *)
+  let none = Estimate.black_litterman ~prior ~views:[||] ~targets:[||] sigma in
+  close_arr "no views" prior none.mean;
+  close_mat
+    "no views, covariance"
+    (Array.map (Array.map (fun v -> 1.05 *. v)) (Cvx.Psd.to_matrix sigma))
+    (Cvx.Psd.to_matrix none.covariance)
+;;
+
 let history tc =
   let periods = draw tc ~label:"periods" (integers ~min_value:2 ~max_value:12 ()) in
   let assets = draw tc ~label:"assets" (integers ~min_value:1 ~max_value:5 ()) in
@@ -296,6 +358,53 @@ let the_intensity_is_a_share_free_of_scale_and_level tc =
   same "shifted" (Array.map (Array.mapi (fun i v -> v +. shift.(i))) r)
 ;;
 
+(* A view held with certainty is met exactly, and a view the prior already
+   agrees with changes nothing. *)
+let views_pull_the_mean tc =
+  let r = history tc in
+  let n = Array.length r.(0) in
+  let sigma = Estimate.shrink ~intensity:0.5 (Estimate.covariance r) in
+  let row label =
+    draw
+      tc
+      ~label
+      (lists (floats ~min_value:(-1.) ~max_value:1. ()) ~min_size:n ~max_size:n ())
+    |> Array.of_list
+  in
+  let prior = row "prior" in
+  let view = row "view" in
+  let m = Cvx.Psd.to_matrix sigma in
+  let spread = ref 0. in
+  Array.iteri
+    (fun i vi ->
+       Array.iteri (fun j vj -> spread := !spread +. (vi *. m.(i).(j) *. vj)) view)
+    view;
+  assume tc (!spread > 1e-6);
+  let dot a b =
+    let acc = ref 0. in
+    Array.iteri (fun i x -> acc := !acc +. (x *. b.(i))) a;
+    !acc
+  in
+  let target = draw tc ~label:"target" (floats ~min_value:(-1.) ~max_value:1. ()) in
+  let certain = Cvx.Psd.of_matrix [| [| 0. |] |] in
+  let p =
+    Estimate.black_litterman
+      ~uncertainty:certain
+      ~prior
+      ~views:[| view |]
+      ~targets:[| target |]
+      sigma
+  in
+  require tc ~msg:"a certain view is met" (Float.abs (dot view p.mean -. target) <= 1e-6);
+  let p =
+    Estimate.black_litterman ~prior ~views:[| view |] ~targets:[| dot view prior |] sigma
+  in
+  Array.iteri
+    (fun i v ->
+       require tc ~msg:"agreeing changes nothing" (Float.abs (v -. prior.(i)) <= 1e-6))
+    p.mean
+;;
+
 let raises f =
   match f () with
   | _ -> false
@@ -322,6 +431,34 @@ let test_inputs () =
   rejected "a half-life of zero" (fun () -> Estimate.ewma_mean ~halflife:0. returns);
   rejected "an intensity above one" (fun () ->
     Estimate.shrink ~intensity:1.5 (Estimate.covariance returns));
+  let sigma = Estimate.covariance returns in
+  let prior = [| 0.01; 0.01; 0.01 |] in
+  rejected "a market of another length" (fun () ->
+    Estimate.implied_returns ~risk_aversion:2.5 ~market:[| 1. |] sigma);
+  rejected "a risk aversion that is no number" (fun () ->
+    Estimate.implied_returns ~risk_aversion:Float.nan ~market sigma);
+  rejected "a prior of another length" (fun () ->
+    Estimate.black_litterman ~prior:[| 0.01 |] ~views ~targets sigma);
+  rejected "a view of another length" (fun () ->
+    Estimate.black_litterman ~prior ~views:[| [| 1.; 0. |] |] ~targets:[| 0.01 |] sigma);
+  rejected "a target missing" (fun () ->
+    Estimate.black_litterman ~prior ~views ~targets:[| 0.01 |] sigma);
+  rejected "a tau of zero" (fun () ->
+    Estimate.black_litterman ~tau:0. ~prior ~views ~targets sigma);
+  rejected "an uncertainty of another size" (fun () ->
+    Estimate.black_litterman
+      ~uncertainty:(Cvx.Psd.of_matrix [| [| 1e-4 |] |])
+      ~prior
+      ~views
+      ~targets
+      sigma);
+  rejected "the same view twice, both certain" (fun () ->
+    Estimate.black_litterman
+      ~uncertainty:(Cvx.Psd.of_matrix [| [| 0.; 0. |]; [| 0.; 0. |] |])
+      ~prior
+      ~views:[| views.(0); views.(0) |]
+      ~targets
+      sigma);
   rejected "no factors" (fun () ->
     Estimate.factor_model ~factors:0 (Estimate.covariance returns));
   rejected "more factors than assets" (fun () ->
@@ -339,6 +476,11 @@ let () =
         ; case "shrinkage" test_shrink
         ; case "factor model" test_factor_model
         ; case "small variances" test_small_variances
+        ] )
+    ; ( "Black and Litterman"
+      , [ case "implied returns" test_implied_returns
+        ; case "posterior" test_black_litterman
+        ; case "views pull the mean" (property views_pull_the_mean)
         ] )
     ; ( "against scikit-learn"
       , [ case "Ledoit-Wolf intensity" test_ledoit_wolf

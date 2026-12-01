@@ -121,7 +121,8 @@ What it has:
   holdings and forecasts.
 - **Estimates:** mean and covariance of a history, exponentially weighted
   versions, shrinkage towards equal variances with the intensity of Ledoit
-  and Wolf, and a statistical factor model. The plain estimators, as a
+  and Wolf, a statistical factor model, and Black and Litterman's expected
+  returns from a market portfolio and views. The plain estimators, as a
   starting point.
 - **Backtest:** runs a policy over a history of returns and reports what it
   held, traded, paid and earned. The policy is given only the periods
@@ -184,12 +185,9 @@ let scs =
 These are the settings the library's tests run with. Two things to expect
 with them:
 
-- A solver that runs out of iterations does not always say so the same
-  way. SCS returns `Error Iteration_limit`. So does OSQP when it is far
-  off, but when it is close it returns `Ok` with
-  `Solution.status sol = Optimal_inaccurate`. A trading loop should check
-  for both, and keep the previous holdings or solve again with looser
-  settings.
+- A solver that cannot reach the tolerance returns `Error Iteration_limit`
+  instead of an inaccurate answer. A trading loop should handle it, by
+  keeping the previous holdings or solving again with looser settings.
 - OSQP does not converge on some problems whose solution is exactly zero
   (nothing worth trading) or has several equally good answers. SCS solves
   those. `Cvx.Solver.first_supported` picks by problem class, not by this,

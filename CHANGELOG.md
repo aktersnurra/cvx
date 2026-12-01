@@ -23,6 +23,9 @@
   Wolf, checked against scikit-learn.
 - `Limit.relative_drawdown`: a limit on the fall from the peak as a
   fraction of the peak.
+- `Estimate.implied_returns` and `Estimate.black_litterman`: the returns
+  the market portfolio implies, and those returns moved towards views.
+  Checked against numpy and PyPortfolioOpt.
 - Fixed: `Multi_period` with `costs` did not weigh a cost against the gain
   it bought, so any trade with a positive forecast was made whatever it
   cost, and value could be given away. What is left after the last period
@@ -30,9 +33,12 @@
 - Fixed: `Estimate.factor_model` dropped a variance far below the largest.
 - Fixed: `Backtest.run` accepted initial weights that were not finite, and
   could record a return below -1 in the step where everything is lost.
-- README: OSQP can return `Ok` with `Optimal_inaccurate` where the note
-  said it would return an error; the backtest snippet failed in its first
-  period.
+- README: the backtest snippet failed in its first period.
+- OSQP adapter: a result OSQP marks inaccurate is `Iteration_limit`, as
+  with SCS. Before, a solve that ran out of iterations close to a solution
+  returned it as `Ok` with status `Optimal_inaccurate`. With that,
+  no solution is inaccurate, so `Solution.status` and `Solver.status` are
+  removed.
 
 ### cvx-portfolio, milestones 5 and 6
 

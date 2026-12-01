@@ -1050,6 +1050,127 @@ module Estimate = struct
           Float.max 0.0 (m.(i).(i) -. !explained))
     }
   ;;
+
+  let inner a b =
+    let acc = ref 0.0 in
+    Array.iteri (fun i x -> acc := !acc +. (x *. b.(i))) a;
+    !acc
+  ;;
+
+  (* A vector of [n] finite numbers. *)
+  let vector name what n v =
+    if Array.length v <> n
+    then
+      invalid "Estimate.%s: %s has %d entries for %d assets" name what (Array.length v) n;
+    Array.iteri
+      (fun i x ->
+         if not (Float.is_finite x)
+         then invalid "Estimate.%s: entry %d of %s is %g" name i what x)
+      v
+  ;;
+
+  let implied_returns ~risk_aversion ~market sigma =
+    if not (Float.is_finite risk_aversion)
+    then invalid "Estimate.implied_returns: risk aversion %g" risk_aversion;
+    let m = Psd.to_matrix sigma in
+    vector "implied_returns" "the market" (Array.length m) market;
+    Array.map (fun row -> risk_aversion *. inner row market) m
+  ;;
+
+  type posterior =
+    { mean : float array
+    ; covariance : Psd.t
+    }
+
+  let black_litterman ?(tau = 0.05) ?uncertainty ~prior ~views ~targets sigma =
+    let name = "black_litterman" in
+    if not (Float.is_finite tau && tau > 0.0) then invalid "Estimate.%s: tau %g" name tau;
+    let s = Psd.to_matrix sigma in
+    let n = Array.length s in
+    let k = Array.length views in
+    vector name "the prior" n prior;
+    Array.iteri (fun a view -> vector name (Printf.sprintf "view %d" a) n view) views;
+    if Array.length targets <> k
+    then invalid "Estimate.%s: %d targets for %d views" name (Array.length targets) k;
+    Array.iteri
+      (fun a q ->
+         if not (Float.is_finite q) then invalid "Estimate.%s: target %d is %g" name a q)
+      targets;
+    (* tau Sigma P', one row per asset and one column per view *)
+    let spread =
+      Array.init n (fun i -> Array.map (fun view -> tau *. inner s.(i) view) views)
+    in
+    let column a = Array.init n (fun i -> spread.(i).(a)) in
+    (* P tau Sigma P' + Omega, the variance of what the views are about plus
+       that of the views themselves *)
+    let total =
+      let prior_part = Array.init k (fun a -> Array.map (inner (column a)) views) in
+      match uncertainty with
+      | None ->
+        Array.mapi
+          (fun a row -> Array.mapi (fun b v -> if a = b then 2.0 *. v else v) row)
+          prior_part
+      | Some omega ->
+        if Psd.dim omega <> k
+        then
+          invalid
+            "Estimate.%s: an uncertainty of size %d for %d views"
+            name
+            (Psd.dim omega)
+            k;
+        let omega = Psd.to_matrix omega in
+        Array.mapi
+          (fun a row -> Array.mapi (fun b v -> v +. omega.(a).(b)) row)
+          prior_part
+    in
+    (* Cholesky: total = L L' *)
+    let lower = Array.make_matrix k k 0.0 in
+    let largest = ref 0.0 in
+    Array.iteri (fun a row -> largest := Float.max !largest row.(a)) total;
+    for a = 0 to k - 1 do
+      for b = 0 to a do
+        let acc = ref total.(a).(b) in
+        for c = 0 to b - 1 do
+          acc := !acc -. (lower.(a).(c) *. lower.(b).(c))
+        done;
+        if a = b
+        then (
+          if not (!acc > 1e-12 *. !largest)
+          then
+            invalid
+              "Estimate.%s: view %d says nothing the views before it do not, or is \
+               about                nothing, and is held with certainty"
+              name
+              a;
+          lower.(a).(a) <- Float.sqrt !acc)
+        else lower.(a).(b) <- !acc /. lower.(b).(b)
+      done
+    done;
+    (* L y = b *)
+    let forward b =
+      let y = Array.make k 0.0 in
+      for a = 0 to k - 1 do
+        let acc = ref b.(a) in
+        for c = 0 to a - 1 do
+          acc := !acc -. (lower.(a).(c) *. y.(c))
+        done;
+        y.(a) <- !acc /. lower.(a).(a)
+      done;
+      y
+    in
+    (* one row per asset: L^-1 applied to that asset's row of the spread *)
+    let reduced = Array.map forward spread in
+    let surprise =
+      forward (Array.mapi (fun a view -> targets.(a) -. inner view prior) views)
+    in
+    { mean = Array.mapi (fun i p -> p +. inner reduced.(i) surprise) prior
+    ; covariance =
+        Psd.of_matrix
+          (Array.init n (fun i ->
+             Array.init n (fun j ->
+               ((1.0 +. tau) *. s.(i).(j)) -. inner reduced.(i) reduced.(j))))
+    }
+  ;;
 end
 
 module Backtest = struct
