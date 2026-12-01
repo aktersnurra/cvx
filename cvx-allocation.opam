@@ -5,10 +5,9 @@ description:
   "Risk measures, costs, constraints and formulations for convex portfolio optimization, as cvx expressions. Solvers are separate packages."
 maintainer: ["Gustaf Rydholm <gustaf@gustafrydholm.xyz>"]
 authors: ["Gustaf Rydholm <gustaf@gustafrydholm.xyz>"]
-license: "LICENSE"
+license: "MIT"
 tags: ["optimization" "portfolio" "finance"]
 homepage: "https://github.com/aktersnurra/cvx"
-doc: "https://url/to/documentation"
 bug-reports: "https://github.com/aktersnurra/cvx/issues"
 depends: [
   "dune" {>= "3.21"}

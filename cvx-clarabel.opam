@@ -5,10 +5,9 @@ description:
   "Bindings to the Clarabel interior-point conic solver. Requires the C library of Clarabel.cpp 0.11, built with semidefinite support, installed on the system."
 maintainer: ["Gustaf Rydholm <gustaf@gustafrydholm.xyz>"]
 authors: ["Gustaf Rydholm <gustaf@gustafrydholm.xyz>"]
-license: "LICENSE"
+license: "MIT"
 tags: ["optimization" "conic-programming" "clarabel"]
 homepage: "https://github.com/aktersnurra/cvx"
-doc: "https://url/to/documentation"
 bug-reports: "https://github.com/aktersnurra/cvx/issues"
 depends: [
   "dune" {>= "3.21"}

@@ -5,10 +5,9 @@ description:
   "Bindings to the SCS conic solver. Requires SCS 3.3 installed on the system."
 maintainer: ["Gustaf Rydholm <gustaf@gustafrydholm.xyz>"]
 authors: ["Gustaf Rydholm <gustaf@gustafrydholm.xyz>"]
-license: "LICENSE"
+license: "MIT"
 tags: ["optimization" "conic-programming" "scs"]
 homepage: "https://github.com/aktersnurra/cvx"
-doc: "https://url/to/documentation"
 bug-reports: "https://github.com/aktersnurra/cvx/issues"
 depends: [
   "dune" {>= "3.21"}

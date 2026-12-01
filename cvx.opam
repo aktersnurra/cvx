@@ -5,10 +5,9 @@ description:
   "Convex optimization in which the convexity of the objective and of every constraint is checked by the type checker. Pure OCaml; solvers are separate packages."
 maintainer: ["Gustaf Rydholm <gustaf@gustafrydholm.xyz>"]
 authors: ["Gustaf Rydholm <gustaf@gustafrydholm.xyz>"]
-license: "LICENSE"
+license: "MIT"
 tags: ["optimization" "convex-optimization"]
 homepage: "https://github.com/aktersnurra/cvx"
-doc: "https://url/to/documentation"
 bug-reports: "https://github.com/aktersnurra/cvx/issues"
 depends: [
   "dune" {>= "3.21"}

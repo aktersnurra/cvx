@@ -5,10 +5,9 @@ description:
   "Bindings to the OSQP quadratic programming solver. Requires OSQP 1.0 installed on the system."
 maintainer: ["Gustaf Rydholm <gustaf@gustafrydholm.xyz>"]
 authors: ["Gustaf Rydholm <gustaf@gustafrydholm.xyz>"]
-license: "LICENSE"
+license: "MIT"
 tags: ["optimization" "quadratic-programming" "osqp"]
 homepage: "https://github.com/aktersnurra/cvx"
-doc: "https://url/to/documentation"
 bug-reports: "https://github.com/aktersnurra/cvx/issues"
 depends: [
   "dune" {>= "3.21"}

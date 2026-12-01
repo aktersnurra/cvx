@@ -11,9 +11,7 @@
 
 (maintainers "Gustaf Rydholm <gustaf@gustafrydholm.xyz>")
 
-(license LICENSE)
-
-(documentation https://url/to/documentation)
+(license MIT)
 
 (package
  (name cvx)
