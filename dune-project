@@ -5,7 +5,7 @@
 (generate_opam_files true)
 
 (source
- (github aktersnurra/ocvx))
+ (github aktersnurra/cvx))
 
 (authors "Gustaf Rydholm <gustaf@gustafrydholm.xyz>")
 
@@ -58,7 +58,7 @@
   (optimization "conic-programming" scs)))
 
 (package
- (name cvx-portfolio)
+ (name cvx-allocation)
  (synopsis "Portfolio optimization on cvx")
  (description
   "Risk measures, costs, constraints and formulations for convex portfolio optimization, as cvx expressions. Solvers are separate packages.")

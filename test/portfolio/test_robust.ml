@@ -96,6 +96,88 @@ let test_least_box_variance () =
       (worst_in_box [| a; 1. -. a |] >= Solution.objective sol -. 1e-5)
   done
 
+(* A covariance within a distance of an estimate, the distance weighting
+   each entry by its own scale: the sum of (S_ij - E_ij)^2 / d_ij is at most
+   the radius squared. *)
+let estimate = [| [| 0.1; 0.02 |]; [| 0.02; 0.1 |] |]
+
+let diagonal d =
+  Cvx.psd
+    (Array.init 4 (fun i -> Array.init 4 (fun j -> if i = j then d.(i) else 0.)))
+
+let ellipsoid_variance ~radius d w =
+  let measure =
+    Risk.worst_case_variance_ellipsoid (Cvx.psd estimate) ~radius
+      ~shape:(diagonal d) (Cvx.vec w)
+  in
+  Cvx.Solution.objective
+    (solved (Cvx.minimize measure.value ~subject_to:[ measure.subject_to ]))
+
+(* The same worst case found directly, over the matrices themselves. *)
+let worst_in_ellipsoid ~radius d w =
+  let open Cvx in
+  let s = Sym.var 2 in
+  let outer = Array.map (fun wi -> Array.map (fun wj -> wi *. wj) w) w in
+  let scaled =
+    mul
+      (mat
+         (Array.init 4 (fun i ->
+              Array.init 4 (fun j ->
+                  if i = j then 1. /. Float.sqrt d.(i) else 0.))))
+      (sub (Sym.entries s) (vec (Array.concat (Array.to_list estimate))))
+  in
+  Solution.objective
+    (solved
+       (maximize (Sym.dot outer s)
+          ~subject_to:[ Sym.psd s; le (norm2 scaled) (const radius) ]))
+
+let quadratic m w =
+  let acc = ref 0. in
+  Array.iteri
+    (fun i wi ->
+      Array.iteri (fun j wj -> acc := !acc +. (wi *. m.(i).(j) *. wj)) w)
+    w;
+  !acc
+
+let test_ellipsoid () =
+  let points =
+    [ [| 1.; 1. |]; [| 1.; -1. |]; [| 0.3; 0.7 |]; [| -0.2; 1.2 |] ]
+  in
+  (* Every entry on the same scale: the worst change is along ww', and the
+     variance grows by the radius times |w|^2. *)
+  List.iter
+    (fun w ->
+      close
+        (Printf.sprintf "plain distance at (%g, %g)" w.(0) w.(1))
+        (quadratic estimate w
+        +. (0.05 *. quadratic [| [| 1.; 0. |]; [| 0.; 1. |] |] w))
+        (ellipsoid_variance ~radius:0.05 [| 1.; 1.; 1.; 1. |] w))
+    points;
+  (* The variances known better than the covariance. *)
+  let d = [| 0.25; 4.; 4.; 0.25 |] in
+  List.iter
+    (fun w ->
+      close
+        (Printf.sprintf "the worst in the ellipsoid at (%g, %g)" w.(0) w.(1))
+        (worst_in_ellipsoid ~radius:0.02 d w)
+        (ellipsoid_variance ~radius:0.02 d w))
+    points;
+  (* A covariance so loosely known that the worst change would leave the
+     matrix indefinite: only covariance matrices count, and the worst case is
+     less than the distance alone allows. *)
+  let d = [| 1.; 9.; 9.; 1. |] and w = [| 1.; -1. |] and radius = 0.1 in
+  let free =
+    quadratic estimate w
+    +. (radius *. Float.sqrt (d.(0) +. d.(1) +. d.(2) +. d.(3)))
+  in
+  let worst = worst_in_ellipsoid ~radius d w in
+  close "cut by semidefiniteness" worst (ellipsoid_variance ~radius d w);
+  Alcotest.(check bool)
+    (Printf.sprintf "less than the distance alone allows: %g against %g" worst
+       free)
+    true
+    (worst < free -. 1e-3)
+
 (* Scenarios known to within a distance: the worst data moves every row
    along w, in the direction that row already has. *)
 let returns = [| [| 0.1; 0. |]; [| -0.2; 0.05 |]; [| 0.3; 0.1 |] |]
@@ -158,6 +240,17 @@ let test_inputs () =
         w);
   rejected "a lower limit above the upper" (fun () ->
       Risk.worst_case_variance_box ~lower:upper ~upper:lower w);
+  rejected "a shape of another size" (fun () ->
+      Risk.worst_case_variance_ellipsoid (Cvx.psd estimate) ~radius:0.1
+        ~shape:(Cvx.psd estimate) w);
+  rejected "an estimate of another size" (fun () ->
+      Risk.worst_case_variance_ellipsoid (Cvx.psd [| [| 1. |] |]) ~radius:0.1
+        ~shape:(diagonal [| 1.; 1.; 1.; 1. |])
+        w);
+  rejected "a negative radius" (fun () ->
+      Risk.worst_case_variance_ellipsoid (Cvx.psd estimate) ~radius:(-0.1)
+        ~shape:(diagonal [| 1.; 1.; 1.; 1. |])
+        w);
   rejected "a negative distance" (fun () ->
       Risk.worst_case_volatility returns ~radius:(-1.) w)
 
@@ -171,6 +264,8 @@ let () =
           case "cut by semidefiniteness" test_box_cut_by_semidefiniteness;
           case "least worst-case variance" test_least_box_variance;
         ] );
+      ( "covariance in an ellipsoid",
+        [ case "against the worst in the ellipsoid" test_ellipsoid ] );
       ("data within a distance", [ case "worst case" test_worst_case_data ]);
       ("inputs", [ case "rejected" test_inputs ]);
     ]

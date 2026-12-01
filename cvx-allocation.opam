@@ -7,9 +7,9 @@ maintainer: ["Gustaf Rydholm <gustaf@gustafrydholm.xyz>"]
 authors: ["Gustaf Rydholm <gustaf@gustafrydholm.xyz>"]
 license: "LICENSE"
 tags: ["optimization" "portfolio" "finance"]
-homepage: "https://github.com/aktersnurra/ocvx"
+homepage: "https://github.com/aktersnurra/cvx"
 doc: "https://url/to/documentation"
-bug-reports: "https://github.com/aktersnurra/ocvx/issues"
+bug-reports: "https://github.com/aktersnurra/cvx/issues"
 depends: [
   "dune" {>= "3.21"}
   "ocaml" {>= "5.3"}
@@ -34,5 +34,5 @@ build: [
     "@doc" {with-doc}
   ]
 ]
-dev-repo: "git+https://github.com/aktersnurra/ocvx.git"
+dev-repo: "git+https://github.com/aktersnurra/cvx.git"
 x-maintenance-intent: ["(latest)"]

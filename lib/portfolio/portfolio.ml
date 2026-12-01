@@ -220,6 +220,38 @@ module Risk = struct
              ]);
     }
 
+  (* The largest tr (S ww') over positive semidefinite S in the ellipsoid is
+     the least of tr (E m) + radius |F vec m| over m with m - ww' positive
+     semidefinite, where F'F is the shape: m - ww' is the multiplier of
+     S being positive semidefinite. *)
+  let worst_case_variance_ellipsoid sigma ~radius ~shape w =
+    let n = dim w in
+    if Psd.dim sigma <> n then
+      invalid
+        "Risk.worst_case_variance_ellipsoid: a covariance of %d assets for %d"
+        (Psd.dim sigma) n;
+    if Psd.dim shape <> n * n then
+      invalid
+        "Risk.worst_case_variance_ellipsoid: a shape of dimension %d for %d \
+         entries"
+        (Psd.dim shape) (n * n);
+    if not (Float.is_finite radius && radius >= 0.0) then
+      invalid "Risk.worst_case_variance_ellipsoid: radius %g" radius;
+    let m = Sym.var ~name:"second moment" n in
+    let block =
+      Sym.init (n + 1) (fun i j ->
+          if i < n then Sym.get m i j
+          else if j < n then index w j
+          else const 1.0)
+    in
+    {
+      value =
+        add
+          (Sym.dot (Psd.to_matrix sigma) m)
+          (scale_nonneg (nonneg radius) (root_norm shape (Sym.entries m)));
+      subject_to = Constraint.named "worst-case variance" (Sym.psd block);
+    }
+
   module Covariance = struct
     type t = (yes, yes) Cvx.t array
 
@@ -692,4 +724,318 @@ module Multi_period = struct
       (List.init (last + 1) (fun period ->
            ( t.plan.(period),
              Solution.value sol t.plan.(Stdlib.min last (period + 1)) )))
+end
+
+module Estimate = struct
+  (* A history with a row per period: at least [least] rows, all of one
+     length, every entry finite. Returns the numbers of periods and assets. *)
+  let checked name ~least r =
+    let periods = Array.length r in
+    if periods < least then
+      invalid "Estimate.%s: %d periods, at least %d are needed" name periods
+        least;
+    let assets = Array.length r.(0) in
+    if assets = 0 then invalid "Estimate.%s: no assets" name;
+    Array.iteri
+      (fun t row ->
+        if Array.length row <> assets then
+          invalid "Estimate.%s: period %d has %d returns for %d assets" name t
+            (Array.length row) assets;
+        Array.iteri
+          (fun i v ->
+            if not (Float.is_finite v) then
+              invalid "Estimate.%s: the return of asset %d in period %d is %g"
+                name i t v)
+          row)
+      r;
+    (periods, assets)
+
+  (* sum over the periods of weight_t * r_t *)
+  let weighted_mean weights r assets =
+    let m = Array.make assets 0.0 in
+    Array.iteri
+      (fun t row ->
+        Array.iteri (fun i v -> m.(i) <- m.(i) +. (weights.(t) *. v)) row)
+      r;
+    m
+
+  (* The covariance as the rows sqrt weight_t * (r_t - mean): positive
+     semidefinite by construction. With more periods than assets the product
+     is formed, so that the factor has no more rows than there are assets. *)
+  let weighted_covariance weights mean r assets =
+    let rows =
+      Array.mapi
+        (fun t row ->
+          let scale = Float.sqrt weights.(t) in
+          Array.mapi (fun i v -> scale *. (v -. mean.(i))) row)
+        r
+    in
+    if Array.length rows <= assets then Psd.of_factor rows
+    else
+      Psd.of_matrix
+        (Array.init assets (fun i ->
+             Array.init assets (fun j ->
+                 Array.fold_left
+                   (fun acc row -> acc +. (row.(i) *. row.(j)))
+                   0.0 rows)))
+
+  let mean r =
+    let periods, assets = checked "mean" ~least:1 r in
+    weighted_mean (Array.make periods (1.0 /. float_of_int periods)) r assets
+
+  let covariance r =
+    let periods, assets = checked "covariance" ~least:2 r in
+    let t = float_of_int periods in
+    weighted_covariance
+      (Array.make periods (1.0 /. (t -. 1.0)))
+      (weighted_mean (Array.make periods (1.0 /. t)) r assets)
+      r assets
+
+  (* Weights that halve every [halflife] periods back from the last, summing
+     to one. *)
+  let decaying name ~halflife periods =
+    if not (Float.is_finite halflife && halflife > 0.0) then
+      invalid "Estimate.%s: half-life %g" name halflife;
+    let decay = Float.pow 0.5 (1.0 /. halflife) in
+    let raw =
+      Array.init periods (fun t ->
+          Float.pow decay (float_of_int (periods - 1 - t)))
+    in
+    let total = Array.fold_left ( +. ) 0.0 raw in
+    Array.map (fun w -> w /. total) raw
+
+  let ewma_mean ~halflife r =
+    let periods, assets = checked "ewma_mean" ~least:1 r in
+    weighted_mean (decaying "ewma_mean" ~halflife periods) r assets
+
+  let ewma_covariance ~halflife r =
+    let periods, assets = checked "ewma_covariance" ~least:2 r in
+    let weights = decaying "ewma_covariance" ~halflife periods in
+    weighted_covariance weights (weighted_mean weights r assets) r assets
+
+  let shrink ~intensity sigma =
+    if not (Float.is_finite intensity && intensity >= 0.0 && intensity <= 1.0)
+    then invalid "Estimate.shrink: intensity %g" intensity;
+    let m = Psd.to_matrix sigma in
+    let n = Array.length m in
+    let level = ref 0.0 in
+    Array.iteri (fun i row -> level := !level +. (row.(i) /. float_of_int n)) m;
+    Psd.of_matrix
+      (Array.mapi
+         (fun i row ->
+           Array.mapi
+             (fun j v ->
+               ((1.0 -. intensity) *. v)
+               +. if i = j then intensity *. !level else 0.0)
+             row)
+         m)
+
+  (* Eigenvalues and eigenvectors of a symmetric matrix by Jacobi rotations:
+     the columns of the second result. *)
+  let eigen (m : float array array) =
+    let n = Array.length m in
+    let a = Array.map Array.copy m in
+    let v =
+      Array.init n (fun i -> Array.init n (fun j -> if i = j then 1.0 else 0.0))
+    in
+    let off () =
+      let acc = ref 0.0 in
+      for i = 0 to n - 1 do
+        for j = 0 to i - 1 do
+          acc := !acc +. (a.(i).(j) *. a.(i).(j))
+        done
+      done;
+      !acc
+    in
+    let size =
+      Array.fold_left (Array.fold_left (fun s x -> s +. (x *. x))) 0.0 a
+    in
+    let sweeps = ref 0 in
+    while off () > 1e-30 *. size && !sweeps < 100 do
+      incr sweeps;
+      for p = 0 to n - 2 do
+        for q = p + 1 to n - 1 do
+          if a.(p).(q) <> 0.0 then begin
+            let theta = (a.(q).(q) -. a.(p).(p)) /. (2.0 *. a.(p).(q)) in
+            let t =
+              (if theta >= 0.0 then 1.0 else -1.0)
+              /. (Float.abs theta +. Float.sqrt ((theta *. theta) +. 1.0))
+            in
+            let c = 1.0 /. Float.sqrt ((t *. t) +. 1.0) in
+            let s = t *. c in
+            for k = 0 to n - 1 do
+              let akp = a.(k).(p) and akq = a.(k).(q) in
+              a.(k).(p) <- (c *. akp) -. (s *. akq);
+              a.(k).(q) <- (s *. akp) +. (c *. akq);
+              let vkp = v.(k).(p) and vkq = v.(k).(q) in
+              v.(k).(p) <- (c *. vkp) -. (s *. vkq);
+              v.(k).(q) <- (s *. vkp) +. (c *. vkq)
+            done;
+            for k = 0 to n - 1 do
+              let apk = a.(p).(k) and aqk = a.(q).(k) in
+              a.(p).(k) <- (c *. apk) -. (s *. aqk);
+              a.(q).(k) <- (s *. apk) +. (c *. aqk)
+            done
+          end
+        done
+      done
+    done;
+    (Array.init n (fun i -> a.(i).(i)), v)
+
+  type factor_model = {
+    loadings : float array array;
+    factor_cov : Psd.t;
+    specific : float array;
+  }
+
+  let factor_model ~factors sigma =
+    let m = Psd.to_matrix sigma in
+    let n = Array.length m in
+    if factors < 1 || factors > n then
+      invalid "Estimate.factor_model: %d factors for %d assets" factors n;
+    let values, vectors = eigen m in
+    let order = Array.init n Fun.id in
+    Array.sort (fun i j -> Float.compare values.(j) values.(i)) order;
+    let kept = Array.sub order 0 factors in
+    let loadings =
+      Array.init n (fun i ->
+          Array.map (fun column -> vectors.(i).(column)) kept)
+    in
+    let variances =
+      Array.map (fun column -> Float.max 0.0 values.(column)) kept
+    in
+    {
+      loadings;
+      factor_cov =
+        Psd.of_matrix
+          (Array.init factors (fun a ->
+               Array.init factors (fun b ->
+                   if a = b then variances.(a) else 0.0)));
+      specific =
+        Array.init n (fun i ->
+            let explained = ref 0.0 in
+            Array.iteri
+              (fun a variance ->
+                explained :=
+                  !explained
+                  +. (loadings.(i).(a) *. loadings.(i).(a) *. variance))
+              variances;
+            Float.max 0.0 (m.(i).(i) -. !explained));
+    }
+end
+
+module Backtest = struct
+  type step = {
+    weights : float array;
+    trades : float array;
+    cost : float;
+    return : float;
+    value : float;
+  }
+
+  let run ?(cost = fun _ -> 0.0) ~initial ~policy returns =
+    let periods = Array.length returns in
+    if periods = 0 then invalid "Backtest.run: no periods";
+    let assets = Array.length initial in
+    Array.iteri
+      (fun t row ->
+        if Array.length row <> assets then
+          invalid "Backtest.run: period %d has %d returns for %d assets" t
+            (Array.length row) assets;
+        Array.iteri
+          (fun i r ->
+            if not (Float.is_finite r && r >= -1.0) then
+              invalid "Backtest.run: the return of asset %d in period %d is %g"
+                i t r)
+          row)
+      returns;
+    let rec go t holdings value steps =
+      if t = periods || value <= 0.0 then Array.of_list (List.rev steps)
+      else begin
+        let weights =
+          policy ~history:(Array.sub returns 0 t)
+            ~holdings:(Array.copy holdings)
+        in
+        if Array.length weights <> assets then
+          invalid
+            "Backtest.run: the policy gave %d weights for %d assets in period \
+             %d"
+            (Array.length weights) assets t;
+        Array.iteri
+          (fun i w ->
+            if not (Float.is_finite w) then
+              invalid
+                "Backtest.run: the policy gave %g for asset %d in period %d" w i
+                t)
+          weights;
+        let trades = Array.mapi (fun i w -> w -. holdings.(i)) weights in
+        let paid = cost trades in
+        if not (Float.is_finite paid && paid >= 0.0) then
+          invalid "Backtest.run: a cost of %g in period %d" paid t;
+        let earned = ref (-.paid) in
+        Array.iteri
+          (fun i w -> earned := !earned +. (w *. returns.(t).(i)))
+          weights;
+        let growth = 1.0 +. !earned in
+        let value = Float.max 0.0 (value *. growth) in
+        let drifted =
+          if growth > 0.0 then
+            Array.mapi
+              (fun i w -> w *. (1.0 +. returns.(t).(i)) /. growth)
+              weights
+          else weights
+        in
+        go (t + 1) drifted value
+          ({ weights; trades; cost = paid; return = !earned; value } :: steps)
+      end
+    in
+    go 0 (Array.copy initial) 1.0 []
+
+  type summary = {
+    total_return : float;
+    mean_return : float;
+    volatility : float;
+    sharpe : float;
+    max_drawdown : float;
+    turnover : float;
+    costs : float;
+  }
+
+  let summary ?(periods_per_year = 1.0) steps =
+    let n = Array.length steps in
+    if n = 0 then invalid "Backtest.summary: no steps";
+    let count = float_of_int n in
+    let mean f =
+      Array.fold_left (fun s step -> s +. f step) 0.0 steps /. count
+    in
+    let mean_return = mean (fun s -> s.return) in
+    let volatility =
+      if n < 2 then 0.0
+      else
+        Float.sqrt
+          (Array.fold_left
+             (fun s step -> s +. Float.pow (step.return -. mean_return) 2.0)
+             0.0 steps
+          /. (count -. 1.0))
+    in
+    let peak = ref 1.0 and fall = ref 0.0 in
+    Array.iter
+      (fun s ->
+        peak := Float.max !peak s.value;
+        fall := Float.max !fall ((!peak -. s.value) /. !peak))
+      steps;
+    {
+      total_return = steps.(n - 1).value -. 1.0;
+      mean_return;
+      volatility;
+      sharpe =
+        (if volatility > 0.0 then
+           mean_return /. volatility *. Float.sqrt periods_per_year
+         else 0.0);
+      max_drawdown = !fall;
+      turnover =
+        mean (fun s ->
+            Array.fold_left (fun t z -> t +. Float.abs z) 0.0 s.trades /. 2.0);
+      costs = Array.fold_left (fun t s -> t +. s.cost) 0.0 steps;
+    }
 end

@@ -8,8 +8,11 @@
   test_paths
   test_formulations
   test_multi_period
-  test_robust)
- (package cvx-portfolio)
+  test_robust
+  test_defaults
+  test_estimate
+  test_backtest)
+ (package cvx-allocation)
  (modules
   test_portfolio
   test_scenarios
@@ -17,10 +20,13 @@
   test_paths
   test_formulations
   test_multi_period
-  test_robust)
+  test_robust
+  test_defaults
+  test_estimate
+  test_backtest)
  (libraries
   cvx
-  cvx-portfolio
+  cvx-allocation
   cvx-osqp
   cvx-scs
   cvx_test_support
@@ -39,7 +45,7 @@
 
 (test
  (name test_portfolio_typing)
- (package cvx-portfolio)
+ (package cvx-allocation)
  (modules test_portfolio_typing)
  (libraries cvx_test_support alcotest)
  (deps

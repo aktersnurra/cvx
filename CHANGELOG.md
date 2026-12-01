@@ -2,7 +2,26 @@
 
 ## Unreleased
 
+### cvx-allocation, formerly cvx-portfolio
+
+- The package `cvx-portfolio` is now `cvx-allocation`: the old name was one
+  hyphen from `cvxportfolio`, Boyd's Python library for the same problem.
+  The module is still `Portfolio`.
+- The repository is `aktersnurra/cvx` (was `ocvx`).
+- README: a note on solver settings for portfolio problems, and
+  `test/portfolio/test_defaults.ml`, which records how close the solvers'
+  default settings land.
+- `Portfolio.Estimate`: `mean`, `covariance`, `ewma_mean`,
+  `ewma_covariance`, `shrink` and `factor_model`, checked against numpy.
+- `Portfolio.Backtest`: `run` a policy over a history of returns, and
+  `summary`. The policy is given only the periods before the one it decides
+  for.
+- `Risk.worst_case_variance_ellipsoid`: the worst variance over covariance
+  matrices within a distance of an estimate, with a shape matrix over the
+  entries (Palomar lemma 14.4).
+
 ### cvx-portfolio, milestones 5 and 6
+
 
 - `Formulation.max_sharpe` (with limits that scale with the weights) and
   `Formulation.risk_parity`: each a problem and a function that reads the

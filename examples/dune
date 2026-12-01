@@ -17,10 +17,10 @@
 (executable
  (name portfolio)
  (modules portfolio)
- (libraries cvx cvx-portfolio cvx-osqp cvx-scs))
+ (libraries cvx cvx-allocation cvx-osqp cvx-scs))
 
 (rule
  (alias runtest)
- (package cvx-portfolio)
+ (package cvx-allocation)
  (action
   (run ./portfolio.exe)))

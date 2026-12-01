@@ -112,7 +112,95 @@ let trading () =
     previous := Some sol
   done
 
+(* A backtest. Each period the mean and covariance are estimated from the
+   last twelve periods and one compiled problem is solved with them; the
+   policy only ever sees the past. The returns are made up: a common factor
+   and noise, from a fixed generator so that the run repeats. *)
+let backtest () =
+  let state = ref 12345 in
+  let noise () =
+    (* Twelve uniform numbers summed: near enough a normal one. *)
+    let sum = ref 0. in
+    for _ = 1 to 12 do
+      state := ((!state * 1103515245) + 12345) land 0x3fffffff;
+      sum := !sum +. (float_of_int !state /. 1073741824.)
+    done;
+    !sum -. 6.
+  in
+  let history =
+    Array.init 60 (fun _ ->
+        let market = 0.005 +. (0.03 *. noise ()) in
+        [|
+          0.001;
+          0.004 +. (0.5 *. market) +. (0.01 *. noise ());
+          0.006 +. (1.2 *. market) +. (0.02 *. noise ());
+        |])
+  in
+  let w = var ~name:"w" 3 in
+  let forecast = param "forecast" 3 and holdings = param "holdings" 3 in
+  let covariance = Risk.Covariance.create 3 in
+  let rate = [| 0.; 0.002; 0.002 |] in
+  let problem =
+    let open Syntax in
+    maximize
+      (Return.expected_param forecast w
+      - (nonneg 5. * Risk.Covariance.variance covariance w)
+      - Cost.linear ~rate (w - holdings))
+      ~subject_to:[ Limit.budget w; Limit.long_only w ]
+  in
+  let compiled =
+    compile
+      ~solver:
+        (Cvx_osqp.solver
+           ~settings:
+             {
+               Cvx_osqp.default_settings with
+               eps_abs = 1e-7;
+               eps_rel = 1e-7;
+               polishing = true;
+               max_iter = 100_000;
+             }
+           ())
+      problem
+  in
+  let window = 12 in
+  let policy ~history ~holdings:held =
+    let seen = Array.length history in
+    if seen < window then held
+    else
+      let recent = Array.sub history (seen - window) window in
+      let sigma = Estimate.shrink ~intensity:0.2 (Estimate.covariance recent) in
+      match
+        solve compiled
+          ~params:
+            (bind forecast (Estimate.mean recent)
+            :: bind holdings held
+            :: Risk.Covariance.bind covariance sigma)
+      with
+      | Ok sol -> Solution.value sol w
+      (* Nothing to trade on: stay put. *)
+      | Error _ -> held
+  in
+  let cost z = (evaluate (Cost.linear ~rate (vec z))).(0) in
+  let report name steps =
+    let s = Backtest.summary ~periods_per_year:12. steps in
+    Printf.printf
+      "%-14s return %6.1f%%  Sharpe %5.2f  largest fall %5.1f%%  turnover \
+       %5.1f%%  costs %5.2f%%\n"
+      name (100. *. s.total_return) s.sharpe (100. *. s.max_drawdown)
+      (100. *. s.turnover) (100. *. s.costs)
+  in
+  let cash = [| 1.; 0.; 0. |] in
+  print_endline "\nbacktest over 60 periods";
+  report "optimized" (Backtest.run ~cost ~initial:cash ~policy history);
+  report "equal weights"
+    (Backtest.run ~cost ~initial:cash
+       ~policy:(fun ~history:_ ~holdings:_ ->
+         [| 1. /. 3.; 1. /. 3.; 1. /. 3. |])
+       history)
+
 let () =
   frontier ();
   tail_risk ();
-  trading ()
+  trading ();
+  backtest ()

@@ -1,4 +1,4 @@
 (library
  (name portfolio)
- (public_name cvx-portfolio)
+ (public_name cvx-allocation)
  (libraries cvx))

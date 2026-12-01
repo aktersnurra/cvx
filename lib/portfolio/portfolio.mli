@@ -201,13 +201,28 @@ module Risk : sig
       matrices count, so the limits themselves need not be. Needs a solver with
       the semidefinite cone. The constraint is named ["worst-case variance"].
 
-      For a covariance known to within a distance [d] in the sum of squared
-      entries, no such measure is needed: the worst case is the variance under
-      the matrix with [d] added to its diagonal.
+      For a covariance known to within a distance of an estimate, see
+      {!worst_case_variance_ellipsoid}.
 
       @raise Invalid_argument
         if a limit is not symmetric or not of the size of [w], or [lower]
         exceeds [upper] somewhere. *)
+
+  val worst_case_variance_ellipsoid :
+    Psd.t -> radius:float -> shape:Psd.t -> (yes, yes) t -> constrained
+  (** The largest variance [wᵀΣw] over the covariance matrices [Σ] within
+      [radius] of the estimate, the distance being
+      [sqrt (vec(Σ - E)ᵀ S⁻¹ vec(Σ - E))] for the shape matrix [S] over the [n²]
+      entries taken row by row. A diagonal [S] gives each entry its own scale.
+      Only positive semidefinite matrices count. Needs a solver with the
+      semidefinite cone. The constraint is named ["worst-case variance"].
+
+      [S] should treat entry [(i, j)] as it treats [(j, i)]; if it does not, the
+      value is an upper bound on the worst case.
+
+      @raise Invalid_argument
+        if the estimate is not of the size of [w], the shape is not of dimension
+        [n²], or [radius] is negative or not finite. *)
 
   val drawdowns : (yes, yes) t -> constrained
   (** The fall of a path from its running maximum, period by period, for a path
@@ -217,7 +232,9 @@ module Risk : sig
 
       The path is taken to start at zero before its first entry, so a loss in
       the first period is a fall. This holds for every drawdown measure here and
-      in {!Value}.
+      in {!Value}. It is Palomar's definition in 6.3.11; his linear programs in
+      10.5 start at the first entry instead, and give a smaller number when the
+      path is below zero before its first peak.
 
       Each entry is no less than the true fall, and equal to it when something
       pushes it down, which a limit from above or a measure that is minimized
@@ -499,4 +516,111 @@ module Multi_period : sig
   val shifted : t -> Solution.t -> Solution.t
   (** The solution with its plan moved one period on, the last period repeated:
       the warm start for the next period's solve. *)
+end
+
+(** Estimates of the inputs from a history of returns, one row per period,
+    oldest first. These are the plain estimators; they are a starting point and
+    not a view on how inputs should be estimated.
+
+    Each raises [Invalid_argument] on a history that is too short, has rows of
+    different lengths, or has an entry that is not finite. *)
+module Estimate : sig
+  val mean : float array array -> float array
+  (** The mean return of each asset. *)
+
+  val covariance : float array array -> Psd.t
+  (** The sample covariance, about the mean, divided by one less than the number
+      of periods. Needs two periods. *)
+
+  val ewma_mean : halflife:float -> float array array -> float array
+  (** The mean with weights that halve every [halflife] periods back from the
+      last.
+
+      @raise Invalid_argument if [halflife] is not positive. *)
+
+  val ewma_covariance : halflife:float -> float array array -> Psd.t
+  (** The covariance about {!ewma_mean} with the same weights, which sum to one.
+      Needs two periods.
+
+      @raise Invalid_argument if [halflife] is not positive. *)
+
+  val shrink : intensity:float -> Psd.t -> Psd.t
+  (** [(1 - intensity) Σ + intensity v I] for the mean variance [v]: towards
+      equal variances and no correlation, which steadies a covariance estimated
+      from few periods.
+
+      @raise Invalid_argument if [intensity] is not between 0 and 1. *)
+
+  type factor_model = {
+    loadings : float array array;
+        (** one row per asset, one column per factor *)
+    factor_cov : Psd.t;
+    specific : float array;  (** one variance per asset *)
+  }
+  (** The arguments of {!Risk.factor_variance}. *)
+
+  val factor_model : factors:int -> Psd.t -> factor_model
+  (** The statistical factor model of a covariance matrix: its [factors] leading
+      principal components, their variances, and for each asset what is left of
+      its variance. Every variance is kept; covariances are kept as far as the
+      factors explain them.
+
+      @raise Invalid_argument
+        if [factors] is less than 1 or more than the number of assets. *)
+end
+
+(** Running a policy over a history of returns: what it would have held, traded,
+    paid and earned. Nothing here solves a problem; the policy is any function,
+    usually one that solves a compiled problem with inputs estimated from the
+    history it is given.
+
+    Weights are fractions of the portfolio's value at the time. What is not held
+    is cash that earns nothing, and costs are paid from it. *)
+module Backtest : sig
+  type step = {
+    weights : float array;  (** held over the period, after trading *)
+    trades : float array;  (** the change from what was held before *)
+    cost : float;  (** paid for the trades, as a fraction of the value *)
+    return : float;  (** of the portfolio over the period, after the cost *)
+    value : float;  (** at the end of the period, starting from 1 *)
+  }
+
+  val run :
+    ?cost:(float array -> float) ->
+    initial:float array ->
+    policy:(history:float array array -> holdings:float array -> float array) ->
+    float array array ->
+    step array
+  (** [run ~initial ~policy returns] goes through [returns], one row per period,
+      oldest first. Before each period the policy is given the rows before it
+      and the weights held, and answers with the weights to hold; it never sees
+      the period it decides for. [cost] is given the trades and answers with
+      their cost as a fraction of the value; none by default. After the period
+      the weights are what the returns made of them.
+
+      One step per period, fewer if the value falls to zero, where the run ends.
+
+      @raise Invalid_argument
+        if there are no periods, a row is not of the length of [initial], a
+        return is below -1 or not finite, the policy answers with another number
+        of weights or one that is not finite, or a cost is negative or not
+        finite. *)
+
+  type summary = {
+    total_return : float;
+    mean_return : float;  (** per period *)
+    volatility : float;  (** standard deviation of the period returns *)
+    sharpe : float;
+        (** [mean_return / volatility * sqrt periods_per_year], 0 when the
+            volatility is 0 *)
+    max_drawdown : float;
+        (** the largest fall from a peak, as a fraction of it *)
+    turnover : float;  (** mean of [‖trades‖₁ / 2] *)
+    costs : float;  (** the sum of the costs *)
+  }
+
+  val summary : ?periods_per_year:float -> step array -> summary
+  (** [periods_per_year] is 1 by default, so the ratio is per period.
+
+      @raise Invalid_argument on no steps. *)
 end

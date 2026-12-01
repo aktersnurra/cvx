@@ -82,7 +82,7 @@ Things to know:
 
 ## Portfolio optimization
 
-`cvx-portfolio` supplies portfolio terms as `cvx` expressions and
+`cvx-allocation` supplies portfolio terms as `cvx` expressions and
 constraints, so the curvature checks still apply: maximizing a risk measure
 does not compile.
 
@@ -119,8 +119,74 @@ What it has:
   risk parity, which need a change of variables.
 - **Multi-period trading:** compiled once, re-solved each period with new
   holdings and forecasts.
+- **Estimates:** mean and covariance of a history, exponentially weighted
+  versions, shrinkage towards equal variances, and a statistical factor
+  model. The plain estimators, as a starting point.
+- **Backtest:** runs a policy over a history of returns and reports what it
+  held, traded, paid and earned. The policy is given only the periods
+  before the one it decides for.
 
-Estimating the inputs and backtesting are not part of it.
+```ocaml
+let policy ~history ~holdings =
+  let sigma = Estimate.shrink ~intensity:0.2 (Estimate.covariance history) in
+  match
+    solve compiled
+      ~params:(bind forecast (Estimate.mean history)
+               :: Risk.Covariance.bind covariance sigma)
+  with
+  | Ok sol -> Solution.value sol w
+  | Error _ -> holdings
+
+let steps = Backtest.run ~initial ~policy returns
+let s = Backtest.summary ~periods_per_year:12. steps
+```
+
+`examples/portfolio.ml` has the whole of it.
+
+### Solver settings
+
+The solvers' default tolerances are loose for portfolio numbers. Weights
+are fractions and returns are a few percent, so a tolerance of `1e-3` is
+not small beside them. On the three-asset problem in
+`examples/portfolio.ml`, OSQP with its defaults (`eps_abs` and `eps_rel` of
+`1e-3`, no polishing) returns weights that are off in the fourth decimal
+and sum to 0.9998, not 1. SCS with its defaults (`1e-4`) agreed with the
+exact answer to six digits on that problem. On the least-CVaR problem of
+the same example, a linear program, OSQP's defaults are off in the third
+decimal (0.3355 for a weight of 1/3). `test/portfolio/test_defaults.ml`
+records what the defaults give.
+
+For weights to trade on, ask for more:
+
+```ocaml
+let osqp =
+  Cvx_osqp.solver
+    ~settings:
+      {
+        Cvx_osqp.default_settings with
+        eps_abs = 1e-7;
+        eps_rel = 1e-7;
+        polishing = true;
+        max_iter = 100_000;
+      }
+    ()
+
+let scs =
+  Cvx_scs.solver
+    ~settings:{ Cvx_scs.default_settings with eps_abs = 1e-9; eps_rel = 1e-9 }
+    ()
+```
+
+These are the settings the library's tests run with. Two things to expect
+with them:
+
+- A solver that cannot reach the tolerance returns `Error Iteration_limit`
+  instead of an inaccurate answer. A trading loop should handle it, by
+  keeping the previous holdings or solving again with looser settings.
+- OSQP does not converge on some problems whose solution is exactly zero
+  (nothing worth trading) or has several equally good answers. SCS solves
+  those. `Cvx.Solver.first_supported` picks by problem class, not by this,
+  so name SCS yourself where it matters.
 
 ## Using a solver directly
 
