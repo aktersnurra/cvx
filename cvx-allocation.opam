@@ -16,7 +16,7 @@ depends: [
   "cvx-osqp" {= version & with-test}
   "cvx-scs" {= version & with-test}
   "alcotest" {with-test}
-  "hegel" {with-test}
+  "hegel" {= "0.25.0" & with-test}
   "odoc" {with-doc}
 ]
 build: [
