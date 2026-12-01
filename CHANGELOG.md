@@ -42,6 +42,8 @@
 - `cvx-clarabel`: the Clarabel interior-point solver, for every cone. With
   its default settings it agrees with the CVXPY answers to ten digits or
   more on the real-data problems.
+- CI: a GitHub Actions workflow builds the solver libraries, checks the
+  format, runs the tests and checks the Lean model.
 - `scripts/install-solvers.sh` builds and installs SCS 3.3.2, OSQP 1.0.0
   and Clarabel 0.11.1.
 - `Estimate.factor_model` computes only the factors you ask for when they

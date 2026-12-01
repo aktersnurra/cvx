@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake curl libblas-dev liblapack-dev
+
+      # The solver libraries change only when the script does. The Clarabel
+      # build takes several minutes.
+      - name: Restore the solver libraries
+        id: solvers
+        uses: actions/cache@v4
+        with:
+          path: ~/solvers
+          key: solvers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-solvers.sh') }}
+
+      - name: Build the solver libraries
+        if: steps.solvers.outputs.cache-hit != 'true'
+        run: scripts/install-solvers.sh --prefix "$HOME/solvers"
+
+      - name: Point the loader and the compiler at the solver libraries
+        run: |
+          echo "LD_LIBRARY_PATH=$HOME/solvers/lib" >> "$GITHUB_ENV"
+          echo "CPATH=$HOME/solvers/include" >> "$GITHUB_ENV"
+
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.5"
+
+      - name: Install the OCaml dependencies
+        run: |
+          opam install . --deps-only --with-test
+          opam install ocamlformat.0.29.0
+
+      - name: Check the format
+        run: opam exec -- dune build @fmt
+
+      - name: Build
+        run: opam exec -- dune build
+
+      - name: Test
+        run: opam exec -- dune test
+
+      - name: Install Lean
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Check the Lean model and the proofs
+        run: opam exec -- formal/verify.sh
