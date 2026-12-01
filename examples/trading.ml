@@ -37,27 +37,25 @@ let () =
               ]);
         ]
   in
-  match compile ~solver:(Cvx_scs.solver ()) problem with
-  | Error e -> prerr_endline (error_to_string e)
-  | Ok compiled ->
-      let holdings = ref [| 1.0; 0.0; 0.0 |] in
-      let returns step t =
-        Array.init assets (fun i ->
-            0.01 *. Float.sin (float_of_int ((3 * (step + t)) + i)))
-      in
-      for step = 0 to 3 do
-        let params =
-          bind w0 !holdings
-          :: List.init horizon (fun t -> bind forecast.(t) (returns step t))
-        in
-        match solve ~params compiled with
-        | Error e -> prerr_endline (error_to_string e)
-        | Ok sol ->
-            let trade = Solution.value sol (get z 0) in
-            Printf.printf "period %d  holdings [%s]  trade [%s]\n" step
-              (String.concat "; "
-                 (Array.to_list (Array.map (Printf.sprintf "%6.3f") !holdings)))
-              (String.concat "; "
-                 (Array.to_list (Array.map (Printf.sprintf "%6.3f") trade)));
-            holdings := Solution.value sol (get w 1)
-      done
+  let compiled = compile ~solver:(Cvx_scs.solver ()) problem in
+  let holdings = ref [| 1.0; 0.0; 0.0 |] in
+  let returns step t =
+    Array.init assets (fun i ->
+        0.01 *. Float.sin (float_of_int ((3 * (step + t)) + i)))
+  in
+  for step = 0 to 3 do
+    let params =
+      bind w0 !holdings
+      :: List.init horizon (fun t -> bind forecast.(t) (returns step t))
+    in
+    match solve ~params compiled with
+    | Error e -> prerr_endline (error_to_string e)
+    | Ok sol ->
+        let trade = Solution.value sol (get z 0) in
+        Printf.printf "period %d  holdings [%s]  trade [%s]\n" step
+          (String.concat "; "
+             (Array.to_list (Array.map (Printf.sprintf "%6.3f") !holdings)))
+          (String.concat "; "
+             (Array.to_list (Array.map (Printf.sprintf "%6.3f") trade)));
+        holdings := Solution.value sol (get w 1)
+  done

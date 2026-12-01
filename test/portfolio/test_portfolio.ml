@@ -28,7 +28,7 @@ let ok = function
   | Ok x -> x
   | Error e -> Alcotest.failf "unexpected error: %s" (Cvx.error_to_string e)
 
-let solved solver problem = Cvx.compile ~solver problem |> ok |> Cvx.solve |> ok
+let solved solver problem = Cvx.compile ~solver problem |> Cvx.solve |> ok
 let close = Alcotest.(check (float 1e-4))
 let close_arr = Alcotest.(check (array (float 1e-4)))
 
@@ -110,7 +110,7 @@ let test_frontier () =
   in
   List.iter
     (fun (name, solver) ->
-      let compiled = compile ~solver problem |> ok in
+      let compiled = compile ~solver problem in
       List.iter
         (fun g ->
           let sol = solve compiled ~params:[ Nonneg.bind gamma g ] |> ok in
@@ -173,7 +173,7 @@ let test_limit_names () =
       (fun (solver_name, solver) ->
         match
           compile ~solver (minimize (Risk.variance sigma w) ~subject_to:limits)
-          |> ok |> solve
+          |> solve
         with
         | Error (Infeasible names) ->
             List.iter
@@ -313,7 +313,7 @@ let test_factor_model () =
         (Solution.objective reference)
         (Solution.objective sol))
     both;
-  let program = Compiled.program (compile ~solver:osqp problem |> ok) in
+  let program = Compiled.program (compile ~solver:osqp problem) in
   Alcotest.(check bool) "a QP" true (Cone_program.is_qp program);
   Alcotest.(check int) "entries of P" 4 (Sparse.Csc.nnz program.p)
 
@@ -389,7 +389,7 @@ let test_covariance_by_parameter () =
   let problem = minimize variance ~subject_to:[ Limit.budget w ] in
   List.iter
     (fun (name, solver) ->
-      let compiled = compile ~solver problem |> ok in
+      let compiled = compile ~solver problem in
       let weights root =
         let sol = solve compiled ~params:(List.map2 bind rows root) |> ok in
         Solution.value sol w
@@ -416,7 +416,7 @@ let test_covariance_parameter () =
   in
   List.iter
     (fun (name, solver) ->
-      let compiled = compile ~solver problem |> ok in
+      let compiled = compile ~solver problem in
       let weights sigma =
         let sol =
           solve compiled ~params:(Risk.Covariance.bind covariance sigma) |> ok

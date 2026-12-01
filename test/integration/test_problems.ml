@@ -22,9 +22,7 @@ let ok = function
   | Ok x -> x
   | Error e -> Alcotest.failf "unexpected error: %s" (Cvx.error_to_string e)
 
-let solve_with solver problem =
-  Cvx.compile ~solver problem |> ok |> Cvx.solve |> ok
-
+let solve_with solver problem = Cvx.compile ~solver problem |> Cvx.solve |> ok
 let close = Alcotest.(check (float 1e-4))
 let close_arr = Alcotest.(check (array (float 1e-4)))
 
@@ -140,7 +138,7 @@ let test_mpc_loop () =
   let x0, x, u, problem =
     mpc ~input_bound:norm_inf ~a:dynamics_a ~b:dynamics_b ~horizon:h
   in
-  let compiled = compile ~solver:osqp problem |> ok in
+  let compiled = compile ~solver:osqp problem in
   Alcotest.(check bool)
     "a QP" true
     (Cone_program.is_qp (Compiled.program compiled));
@@ -186,13 +184,13 @@ let test_mpc_soc () =
     mpc ~input_bound:norm2 ~a:dynamics_a ~b:dynamics_b ~horizon:5
   in
   (match compile ~solver:osqp problem with
-  | Error (Unsupported msg) ->
+  | exception Invalid_argument msg ->
       Alcotest.(check bool)
         "names the cone" true
-        (String.length msg > 0 && String.ends_with ~suffix:"needs" msg)
+        (String.ends_with ~suffix:"the second-order cone this problem needs" msg)
   | _ -> Alcotest.fail "OSQP accepted a second-order cone");
   let auto = Solver.first_supported [ osqp; scs ] in
-  let compiled = compile ~solver:auto problem |> ok in
+  let compiled = compile ~solver:auto problem in
   Alcotest.(check string) "falls back to SCS" "SCS" (Compiled.solver compiled);
   let sol = solve ~params:[ bind x0 [| 5.0; 0.0 |] ] compiled |> ok in
   Alcotest.(check bool)
@@ -204,7 +202,7 @@ let test_missing_parameter () =
   let x0, _, _, problem =
     mpc ~input_bound:norm_inf ~a:dynamics_a ~b:dynamics_b ~horizon:2
   in
-  let compiled = compile ~solver:osqp problem |> ok in
+  let compiled = compile ~solver:osqp problem in
   (match solve compiled with
   | Error (Missing_parameter "x0") -> ()
   | _ -> Alcotest.fail "expected Missing_parameter");
@@ -225,7 +223,7 @@ let test_parameter_in_objective () =
   in
   List.iter
     (fun (name, solver) ->
-      let compiled = compile ~solver problem |> ok in
+      let compiled = compile ~solver problem in
       List.iter
         (fun values ->
           let sol = solve ~params:[ mu := values ] compiled |> ok in
@@ -252,7 +250,7 @@ let test_parameter_in_constraint_matrix () =
   in
   List.iter
     (fun (name, solver) ->
-      let compiled = compile ~solver problem |> ok in
+      let compiled = compile ~solver problem in
       let previous = ref None in
       List.iter
         (fun (m : float array) ->
@@ -279,7 +277,7 @@ let test_nonneg_parameter_in_objective () =
   let problem = maximize (dot mu w - (gamma * sum_squares w)) in
   List.iter
     (fun (name, solver) ->
-      let compiled = compile ~solver problem |> ok in
+      let compiled = compile ~solver problem in
       List.iter
         (fun g ->
           let sol = solve ~params:[ Nonneg.bind gamma g ] compiled |> ok in
@@ -304,7 +302,6 @@ let test_nonneg_parameter_in_constraint () =
   let compiled =
     compile ~solver:scs
       (maximize (sum w) ~subject_to:[ gamma * norm2 w <=. 1. ])
-    |> ok
   in
   List.iter
     (fun g ->
@@ -437,7 +434,7 @@ let test_sum_squares_pos () =
   in
   List.iter
     (fun (name, solver) ->
-      let compiled = compile ~solver problem |> ok in
+      let compiled = compile ~solver problem in
       Alcotest.(check bool)
         "a QP" true
         (Cone_program.is_qp (Compiled.program compiled));
@@ -500,13 +497,11 @@ let test_infeasible_and_unbounded () =
     (fun (name, solver) ->
       (match
          compile ~solver (minimize x ~subject_to:[ x >=. 1.; x <=. 0. ])
-         |> ok |> solve
+         |> solve
        with
       | Error (Infeasible _) -> ()
       | _ -> Alcotest.failf "%s: expected Infeasible" name);
-      match
-        compile ~solver (minimize x ~subject_to:[ x <=. 0. ]) |> ok |> solve
-      with
+      match compile ~solver (minimize x ~subject_to:[ x <=. 0. ]) |> solve with
       | Error Unbounded -> ()
       | _ -> Alcotest.failf "%s: expected Unbounded" name)
     both
@@ -521,7 +516,7 @@ let test_infeasibility_names_constraints () =
     match
       compile ~solver
         (minimize (sum_squares x + sum_squares y) ~subject_to:(constraints x y))
-      |> ok |> solve
+      |> solve
     with
     | Error (Infeasible names) ->
         Alcotest.(check (list string)) name expected (List.sort compare names)
@@ -555,7 +550,7 @@ let test_infeasibility_names_constraints () =
               Constraint.named "ball" (norm2 x <=. 1.);
               Constraint.named "far" (index x 0 >=. 2.);
             ])
-     |> ok |> solve
+     |> solve
    with
   | Error (Infeasible names) ->
       Alcotest.(check (list string))
@@ -572,7 +567,7 @@ let test_infeasibility_names_constraints () =
              Constraint.named "root" (sqrt z >=. -5.);
              Constraint.named "negative" (z <=. -1.);
            ])
-    |> ok |> solve
+    |> solve
   with
   | Error (Infeasible names) ->
       Alcotest.(check (list string))
@@ -599,7 +594,7 @@ let test_infeasibility_with_uneven_scales () =
                  Constraint.named "big" (1e-7 *. x >=. 1.);
                  Constraint.named "nonpos" (x <=. 0.);
                ])
-        |> ok |> solve |> infeasible_names name
+        |> solve |> infeasible_names name
       in
       Alcotest.(check (list string)) name [ "big"; "nonpos" ] names)
     both
@@ -612,7 +607,7 @@ let test_infeasible_objective_domain () =
   let names =
     compile ~solver:scs
       (maximize (log x) ~subject_to:[ Constraint.named "negative" (x <=. -1.) ])
-    |> ok |> solve |> infeasible_names "log"
+    |> solve |> infeasible_names "log"
   in
   Alcotest.(check (list string))
     "log"
@@ -622,7 +617,7 @@ let test_infeasible_objective_domain () =
     compile ~solver:scs
       (minimize (inv_power x 2.)
          ~subject_to:[ Constraint.named "negative" (x <=. -1.) ])
-    |> ok |> solve
+    |> solve
     |> infeasible_names "inv_power"
   in
   Alcotest.(check (list string))
@@ -647,7 +642,7 @@ let test_atoms_enforce_their_domains () =
                Constraint.named "atom" (atom x);
                Constraint.named "negative" (x <=. -1.);
              ])
-      |> ok |> solve |> infeasible_names name
+      |> solve |> infeasible_names name
     in
     List.iter
       (fun n -> Alcotest.(check bool) (name ^ ": " ^ n) true (List.mem n names))
@@ -675,7 +670,7 @@ let test_scs_iteration_limit () =
   match
     compile ~solver
       (minimize (norm2 (x - vec [| 1.; 2.; 3. |]) + exp (index x 0)))
-    |> ok |> solve
+    |> solve
   with
   | Error Iteration_limit -> ()
   | Ok _ -> Alcotest.fail "expected Iteration_limit, got a solution"

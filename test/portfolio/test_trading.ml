@@ -35,7 +35,7 @@ let ok = function
   | Ok x -> x
   | Error e -> Alcotest.failf "unexpected error: %s" (Cvx.error_to_string e)
 
-let solved solver problem = Cvx.compile ~solver problem |> ok |> Cvx.solve |> ok
+let solved solver problem = Cvx.compile ~solver problem |> Cvx.solve |> ok
 let close = Alcotest.(check (float 1e-4))
 let close_arr = Alcotest.(check (array (float 1e-4)))
 let value e = (Cvx.evaluate e).(0)
@@ -254,7 +254,7 @@ let test_limit_names () =
           compile ~solver
             (minimize (Risk.variance sigma w)
                ~subject_to:(Limit.budget w :: limits))
-          |> ok |> solve
+          |> solve
         with
         | Error (Infeasible names) ->
             List.iter

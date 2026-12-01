@@ -24,7 +24,7 @@ let graph_form_matches_value (num : Atoms.numeric) tc =
   in
   let expected = num.value x in
   let problem, optimum = num.problem x in
-  match Result.bind (Cvx.compile ~solver:scs problem) Cvx.solve with
+  match Cvx.solve (Cvx.compile ~solver:scs problem) with
   (* Now and then SCS does not reach nine digits within its iterations; such
      a case says nothing about the cone form. *)
   | Error Iteration_limit -> assume tc false

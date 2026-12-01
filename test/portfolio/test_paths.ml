@@ -39,7 +39,7 @@ let ok = function
   | Ok x -> x
   | Error e -> Alcotest.failf "unexpected error: %s" (Cvx.error_to_string e)
 
-let solved solver problem = Cvx.compile ~solver problem |> ok |> Cvx.solve |> ok
+let solved solver problem = Cvx.compile ~solver problem |> Cvx.solve |> ok
 let close = Alcotest.(check (float 1e-4))
 let exact = Alcotest.(check (float 1e-12))
 let close_arr = Alcotest.(check (array (float 1e-4)))
@@ -87,10 +87,9 @@ let some tc label =
    about the measure and is discarded; any other failure counts. *)
 let least_of tc (measure : Risk.constrained) =
   match
-    Result.bind
+    Cvx.solve
       (Cvx.compile ~solver:loose
          (Cvx.minimize measure.value ~subject_to:[ measure.subject_to ]))
-      Cvx.solve
   with
   | Ok sol -> Cvx.Solution.objective sol
   | Error Iteration_limit ->
@@ -251,7 +250,7 @@ let test_drawdown_named () =
              fall.subject_to;
              Limit.risk fall.value ~at_most:0.1;
            ])
-    |> ok |> solve
+    |> solve
   with
   | Error (Infeasible names) ->
       List.iter

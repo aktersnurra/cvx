@@ -56,7 +56,7 @@ let ok = function
   | Ok x -> x
   | Error e -> Alcotest.failf "unexpected error: %s" (error_to_string e)
 
-let program problem = Compiled.program (compile ~solver:fake problem |> ok)
+let program problem = Compiled.program (compile ~solver:fake problem)
 
 let raises_invalid_argument f =
   match f () with _ -> false | exception Invalid_argument _ -> true
@@ -152,7 +152,6 @@ let resolve_equals_recompile tc =
   let compiled =
     compile ~solver:fake
       (build ~target:p_target ~mu:(dot_param p_mu) ~level:p_level ~gamma:p_gamma)
-    |> ok
   in
   let _ =
     solve compiled
@@ -189,7 +188,7 @@ let resolve_equals_recompile tc =
 let test_updates_only_what_changes () =
   let open Syntax in
   let x = var 2 and p = param "p" 2 in
-  let compiled = compile ~solver:fake (minimize (sum_squares (x - p))) |> ok in
+  let compiled = compile ~solver:fake (minimize (sum_squares (x - p))) in
   let _ = solve compiled ~params:[ bind p [| 1.; 2. |] ] |> ok in
   Alcotest.(check bool) "no P" true (!last_update.p = None);
   Alcotest.(check bool) "no A" true (!last_update.a = None);
@@ -219,7 +218,7 @@ let test_certificate_owners () =
     Fun.protect
       ~finally:(fun () -> certificate.contents <- None)
       (fun () ->
-        match compile ~solver:fake problem |> ok |> solve with
+        match compile ~solver:fake problem |> solve with
         | Error (Infeasible names) -> names
         | _ -> Alcotest.fail "expected Infeasible")
   in
@@ -261,7 +260,7 @@ let test_incomplete_certificate () =
     Fun.protect
       ~finally:(fun () -> certificate.contents <- None)
       (fun () ->
-        match compile ~solver:fake problem |> ok |> solve with
+        match compile ~solver:fake problem |> solve with
         | Error (Infeasible names) -> names
         | _ -> Alcotest.fail "expected Infeasible")
   in
@@ -272,12 +271,28 @@ let test_incomplete_certificate () =
     "missing a row" [ "first"; "second" ]
     (names [| 1.; 0.; 0. |])
 
+(* A solver whose setup fails: nothing the caller can act on, so it is an
+   exception and not a result. *)
+let test_setup_failure () =
+  let refusing : Solver.t =
+    let (module F) = fake in
+    (module struct
+      include F
+
+      let setup _ = Error "out of memory"
+    end)
+  in
+  match compile ~solver:refusing (minimize (sum (var 1))) with
+  | exception Failure msg ->
+      Alcotest.(check string) "message" "Cvx.compile: out of memory" msg
+  | _ -> Alcotest.fail "expected Failure"
+
 let test_parameter_products () =
   let open Syntax in
   let x = var 2 and p = param "p" 2 and g = Nonneg.param "g" in
   (match compile ~solver:fake (minimize (g * dot_param p x)) with
-  | Error (Unsupported _) -> ()
-  | _ -> Alcotest.fail "expected Unsupported for a product of two parameters");
+  | exception Invalid_argument _ -> ()
+  | _ -> Alcotest.fail "expected a product of two parameters to be refused");
   Alcotest.(check bool)
     "negative value" true
     (raises_invalid_argument (fun () -> Nonneg.bind g (-1.)));
@@ -300,7 +315,7 @@ let variables_get_disjoint_blocks tc =
   let objective =
     sum_for (List.length vars) (fun i -> norm1 (List.nth vars i))
   in
-  let sol = compile ~solver:fake (minimize objective) |> ok |> solve |> ok in
+  let sol = compile ~solver:fake (minimize objective) |> solve |> ok in
   let next = ref 0 in
   List.iter
     (fun v ->
@@ -427,14 +442,14 @@ let test_parameters () =
 let test_parameter_bound_twice () =
   let open Syntax in
   let x = var 1 and p = param "p" 1 in
-  let compiled = compile ~solver:fake (minimize (sum_squares (x - p))) |> ok in
+  let compiled = compile ~solver:fake (minimize (sum_squares (x - p))) in
   match solve compiled ~params:[ bind p [| 1. |]; bind p [| 2. |] ] with
   | Error (Invalid_parameter _) -> ()
   | _ -> Alcotest.fail "expected Invalid_parameter"
 
 let test_warm_start_from_another_problem () =
   let x = var 1 in
-  let compiled () = compile ~solver:fake (minimize (sum_squares x)) |> ok in
+  let compiled () = compile ~solver:fake (minimize (sum_squares x)) in
   let first = compiled () and second = compiled () in
   let sol = solve first |> ok in
   Alcotest.(check bool)
@@ -466,7 +481,7 @@ let test_with_values () =
   let open Syntax in
   let x = var 2 and y = var 1 and stranger = var 1 in
   let compiled =
-    compile ~solver:fake (minimize (sum x + y) ~subject_to:[ x >=. 0. ]) |> ok
+    compile ~solver:fake (minimize (sum x + y) ~subject_to:[ x >=. 0. ])
   in
   let sol = solve compiled |> ok in
   let moved = Solution.with_values sol [ (x, [| 7.; 8. |]) ] in
@@ -500,7 +515,7 @@ let test_duals_and_values () =
   let other = x <=. 5. in
   let sol =
     compile ~solver:fake (minimize (sum x) ~subject_to:[ first; second ])
-    |> ok |> solve |> ok
+    |> solve |> ok
   in
   (* Zero rows come first, then nonnegative rows; the fake returns y_i = i. *)
   Alcotest.(check (array (float 0.)))
@@ -534,6 +549,7 @@ let () =
           case "parameters" test_parameters;
           case "updates only what changes" test_updates_only_what_changes;
           case "parameter products" test_parameter_products;
+          case "setup failure" test_setup_failure;
           case "certificate owners" test_certificate_owners;
           case "incomplete certificate" test_incomplete_certificate;
           case "parameter bound twice" test_parameter_bound_twice;

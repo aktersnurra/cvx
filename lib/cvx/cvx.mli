@@ -295,9 +295,6 @@ val log_det : Sym.t -> (no, yes) t
 (** {1 Solving} *)
 
 type error =
-  | Unsupported of string
-      (** The problem cannot be compiled, or the solver lacks a cone it needs.
-      *)
   | Missing_parameter of string
   | Invalid_parameter of string
   | Invalid_warm_start of string
@@ -361,9 +358,17 @@ module Compiled : sig
   (** Name of the solver in use. *)
 end
 
-val compile : solver:Solver.t -> Problem.t -> (Compiled.t, error) result
+val compile : solver:Solver.t -> Problem.t -> Compiled.t
 (** Canonicalizes the problem and sets up the solver. Done once; {!solve} can
-    then be called many times. *)
+    then be called many times.
+
+    A problem that cannot be compiled is a mistake in the program, not an
+    outcome of the data, so it raises.
+
+    @raise Invalid_argument
+      if the problem has no cone form (a product of two parameters, say) or
+      needs a cone the solver lacks.
+    @raise Failure if the solver's own setup fails. *)
 
 module Solution : sig
   type t

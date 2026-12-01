@@ -34,7 +34,6 @@ let close_plan = Alcotest.(check (array (array (float 1e-4))))
 
 let solved solver (m : Multi_period.t) ~holdings ~forecasts =
   Cvx.compile ~solver (Multi_period.problem m)
-  |> ok
   |> Cvx.solve ~params:(Multi_period.bind m ~holdings ~forecasts)
   |> ok
 
@@ -147,9 +146,7 @@ let test_one_period () =
   in
   List.iter
     (fun (name, solver) ->
-      let expected =
-        Solution.value (compile ~solver single |> ok |> solve |> ok) w
-      in
+      let expected = Solution.value (compile ~solver single |> solve |> ok) w in
       let sol = solved solver m ~holdings ~forecasts:[| mu |] in
       close_plan name [| expected |] (Multi_period.plan m sol))
     both
@@ -169,7 +166,7 @@ let test_receding_horizon () =
   List.iter
     (fun (name, solver) ->
       let m = create () in
-      let compiled = Cvx.compile ~solver (Multi_period.problem m) |> ok in
+      let compiled = Cvx.compile ~solver (Multi_period.problem m) in
       let holdings = ref [| 1.; 0. |] and previous = ref None in
       for step = 0 to 3 do
         let forecasts = Array.init 3 (fun ahead -> forecast (step + ahead)) in
@@ -239,7 +236,6 @@ let test_limits () =
      way. *)
   match
     Cvx.compile ~solver:scs (Multi_period.problem m)
-    |> ok
     |> Cvx.solve
          ~params:(Multi_period.bind m ~holdings:[| 0.7; 0.3 |] ~forecasts:flat)
   with

@@ -320,7 +320,6 @@ let maximize ?(subject_to = []) objective =
 let pp = Problem.pp
 
 type error =
-  | Unsupported of string
   | Missing_parameter of string
   | Invalid_parameter of string
   | Invalid_warm_start of string
@@ -330,7 +329,6 @@ type error =
   | Solver_failed of string
 
 let error_to_string = function
-  | Unsupported msg -> "unsupported: " ^ msg
   | Missing_parameter name -> Printf.sprintf "parameter %s has no value" name
   | Invalid_parameter msg -> "invalid parameter: " ^ msg
   | Invalid_warm_start msg -> "invalid warm start: " ^ msg
@@ -398,33 +396,30 @@ module Compiled = struct
 end
 
 let compile ~solver:((module S) : Solver.t) problem =
-  match Canon.compile problem with
-  | Error msg -> Error (Unsupported msg)
-  | Ok canon -> (
-      if not (S.supports canon.program) then
-        let c = canon.program.cones in
-        let present =
-          List.filter_map
-            (fun (name, n) -> if n > 0 then Some name else None)
-            [
-              ("second-order", List.length c.soc);
-              ("semidefinite", List.length c.psd);
-              ("exponential", c.exp);
-              ("power", List.length c.power);
-            ]
-        in
-        Error
-          (Unsupported
-             (Printf.sprintf
-                "%s does not support the %s cone%s this problem needs" S.name
-                (String.concat " and " present)
-                (if List.length present > 1 then "s" else "")))
-      else
-        match S.setup canon.program with
-        | Error msg -> Error (Solver_failed msg)
-        | Ok work ->
-            Ok (Compiled.Compiled { problem; canon; solver = (module S); work })
-      )
+  let canon =
+    match Canon.compile problem with
+    | Ok canon -> canon
+    | Error msg -> fail "compile: %s" msg
+  in
+  if not (S.supports canon.program) then begin
+    let c = canon.program.cones in
+    let present =
+      List.filter_map
+        (fun (name, n) -> if n > 0 then Some name else None)
+        [
+          ("second-order", List.length c.soc);
+          ("semidefinite", List.length c.psd);
+          ("exponential", c.exp);
+          ("power", List.length c.power);
+        ]
+    in
+    fail "compile: %s does not support the %s cone%s this problem needs" S.name
+      (String.concat " and " present)
+      (if List.length present > 1 then "s" else "")
+  end;
+  match S.setup canon.program with
+  | Error msg -> failwith ("Cvx.compile: " ^ msg)
+  | Ok work -> Compiled.Compiled { problem; canon; solver = (module S); work }
 
 module Solution = struct
   type t = {

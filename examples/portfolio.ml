@@ -33,7 +33,7 @@ let frontier () =
       (Return.expected mu w - (gamma * Risk.variance sigma w))
       ~subject_to:[ Limit.budget w; Limit.long_only w ]
   in
-  let compiled = compile ~solver:(Cvx_osqp.solver ()) problem |> ok in
+  let compiled = compile ~solver:(Cvx_osqp.solver ()) problem in
   print_endline "risk aversion   weights                 return   volatility";
   List.iter
     (fun g ->
@@ -68,7 +68,7 @@ let tail_risk () =
           Limit.return (Return.expected mu w) ~at_least:0.06;
         ]
   in
-  let sol = compile ~solver:(Cvx_scs.solver ()) problem |> ok |> solve |> ok in
+  let sol = compile ~solver:(Cvx_scs.solver ()) problem |> solve |> ok in
   let realized = Solution.value sol losses in
   Printf.printf
     "\nleast CVaR for a return of 6%%: weights %s, CVaR %.4f, worst loss %.4f\n"
@@ -89,7 +89,7 @@ let trading () =
       ()
   in
   let compiled =
-    compile ~solver:(Cvx_osqp.solver ()) (Multi_period.problem plan) |> ok
+    compile ~solver:(Cvx_osqp.solver ()) (Multi_period.problem plan)
   in
   (* The forecast for the third asset fades from 10% to 4% over the run. *)
   let forecast step =

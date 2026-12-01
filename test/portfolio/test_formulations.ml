@@ -31,7 +31,7 @@ let ok = function
   | Ok x -> x
   | Error e -> Alcotest.failf "unexpected error: %s" (Cvx.error_to_string e)
 
-let solved solver problem = Cvx.compile ~solver problem |> ok |> Cvx.solve |> ok
+let solved solver problem = Cvx.compile ~solver problem |> Cvx.solve |> ok
 let close = Alcotest.(check (float 1e-4))
 let close_arr = Alcotest.(check (array (float 1e-4)))
 let value e = (Cvx.evaluate e).(0)
@@ -117,7 +117,7 @@ let test_max_sharpe_without_excess () =
   let f =
     Formulation.max_sharpe ~risk_free:0.5 ~limits:[ Long_only ] ~mu sigma
   in
-  match Cvx.compile ~solver:scs f.problem |> ok |> Cvx.solve with
+  match Cvx.compile ~solver:scs f.problem |> Cvx.solve with
   | Error (Infeasible _) -> ()
   | _ -> Alcotest.fail "expected Infeasible"
 
@@ -210,7 +210,7 @@ let test_information_ratio_without_excess () =
     Formulation.max_information_ratio ~limits:[ Long_only ] ~mu
       ~benchmark:[| 0.; 1. |] sigma
   in
-  match Cvx.compile ~solver:scs f.problem |> ok |> Cvx.solve with
+  match Cvx.compile ~solver:scs f.problem |> Cvx.solve with
   | Error (Infeasible _) -> ()
   | _ -> Alcotest.fail "expected Infeasible"
 
@@ -272,7 +272,7 @@ let risk_parity_shares_the_risk tc =
       ()
   in
   let f = Formulation.risk_parity ~budgets (Cvx.psd m) in
-  match Result.bind (Cvx.compile ~solver:loose f.problem) Cvx.solve with
+  match Cvx.solve (Cvx.compile ~solver:loose f.problem) with
   | Error e -> require tc ~msg:("solve failed: " ^ Cvx.error_to_string e) false
   | Ok sol ->
       let w = f.weights sol in

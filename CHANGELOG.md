@@ -29,6 +29,11 @@
   parameter), `Formulation.max_information_ratio`, and
   `Multi_period.create ?costs` for costs paid out of the portfolio.
 - `.ocamlformat` added and the repo formatted.
+- `Cvx.compile` returns the compiled problem and raises where it returned
+  an error: `Invalid_argument` for a problem with no cone form or one that
+  needs a cone the solver lacks, `Failure` if the solver's setup fails. Both
+  are mistakes in the program, not outcomes of the data. `Unsupported` is
+  gone from `Cvx.error`; `solve` still returns a result.
 - `Cvx.inv_power x p`, `x^(-p)` on `x > 0`: convex and decreasing, for
   utilities with a negative power.
 - `examples/portfolio.ml`: a frontier, a least-CVaR portfolio and a run of

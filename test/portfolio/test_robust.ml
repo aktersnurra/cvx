@@ -12,7 +12,7 @@ let ok = function
   | Ok x -> x
   | Error e -> Alcotest.failf "unexpected error: %s" (Cvx.error_to_string e)
 
-let solved problem = Cvx.compile ~solver:scs problem |> ok |> Cvx.solve |> ok
+let solved problem = Cvx.compile ~solver:scs problem |> Cvx.solve |> ok
 let close = Alcotest.(check (float 1e-4))
 
 (* Entry by entry between lower and upper. *)

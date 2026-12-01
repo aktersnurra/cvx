@@ -34,7 +34,7 @@ let ok = function
   | Ok x -> x
   | Error e -> Alcotest.failf "unexpected error: %s" (Cvx.error_to_string e)
 
-let solved solver problem = Cvx.compile ~solver problem |> ok |> Cvx.solve |> ok
+let solved solver problem = Cvx.compile ~solver problem |> Cvx.solve |> ok
 let close = Alcotest.(check (float 1e-4))
 let exact = Alcotest.(check (float 1e-12))
 let close_arr = Alcotest.(check (array (float 1e-4)))
@@ -141,10 +141,9 @@ let cvar_expression_agrees_with_value tc =
   in
   let sol =
     match
-      Result.bind
+      Cvx.solve
         (Cvx.compile ~solver:loose
            (Cvx.minimize (Risk.cvar ~level (Cvx.vec losses))))
-        Cvx.solve
     with
     | Ok sol -> sol
     | Error Iteration_limit ->

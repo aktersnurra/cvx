@@ -30,7 +30,7 @@ let () =
   let x, problem = lasso a b 0.5 in
   (* OSQP if the problem is a quadratic program, otherwise SCS. *)
   let solver = Cvx.Solver.first_supported [ Cvx_osqp.solver (); Cvx_scs.solver () ] in
-  match Result.bind (Cvx.compile ~solver problem) Cvx.solve with
+  match Cvx.solve (Cvx.compile ~solver problem) with
   | Error e -> prerr_endline (Cvx.error_to_string e)
   | Ok sol -> Array.iter (Printf.printf "%f\n") (Cvx.Solution.value sol x)
 ```
@@ -50,7 +50,7 @@ A problem with parameters is compiled once and solved many times:
 
 ```ocaml
 let x0 = Cvx.param "x0" 4
-let compiled = Cvx.compile ~solver problem |> Result.get_ok
+let compiled = Cvx.compile ~solver problem
 let sol = Cvx.solve compiled ~params:[ Cvx.bind x0 state ] |> Result.get_ok
 ```
 

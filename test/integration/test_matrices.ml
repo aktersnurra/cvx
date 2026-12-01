@@ -9,7 +9,7 @@ let ok = function
   | Ok x -> x
   | Error e -> Alcotest.failf "unexpected error: %s" (Cvx.error_to_string e)
 
-let solved problem = Cvx.compile ~solver:scs problem |> ok |> Cvx.solve |> ok
+let solved problem = Cvx.compile ~solver:scs problem |> Cvx.solve |> ok
 let close = Alcotest.(check (float 1e-4))
 let close_matrix = Alcotest.(check (array (array (float 1e-4))))
 
@@ -153,11 +153,13 @@ let test_osqp_refuses () =
     compile ~solver:(Cvx_osqp.solver ())
       (minimize (Sym.trace x) ~subject_to:[ Sym.psd x ])
   with
-  | Error (Unsupported msg) ->
+  | exception Invalid_argument msg ->
       Alcotest.(check string)
         "message"
-        "OSQP does not support the semidefinite cone this problem needs" msg
-  | _ -> Alcotest.fail "expected Unsupported"
+        "Cvx.compile: OSQP does not support the semidefinite cone this problem \
+         needs"
+        msg
+  | _ -> Alcotest.fail "expected the problem to be refused"
 
 let test_infeasible () =
   let open Cvx in
@@ -171,7 +173,7 @@ let test_infeasible () =
              Constraint.named "psd" (Sym.psd x);
              Constraint.named "corner" (Sym.get x 0 0 <=. -1.);
            ])
-    |> ok |> Cvx.solve
+    |> Cvx.solve
   with
   | Error (Infeasible names) ->
       Alcotest.(check (list string))

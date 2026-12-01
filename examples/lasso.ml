@@ -27,7 +27,7 @@ let () =
   in
   List.iter
     (fun lam ->
-      match Result.bind (Cvx.compile ~solver (problem lam)) Cvx.solve with
+      match Cvx.solve (Cvx.compile ~solver (problem lam)) with
       | Error e -> prerr_endline (Cvx.error_to_string e)
       | Ok sol ->
           Printf.printf "lambda = %4.1f  objective = %.4f  x = [%s]  (%s)\n" lam

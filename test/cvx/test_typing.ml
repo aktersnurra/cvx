@@ -46,7 +46,7 @@ let accepted =
       {|fun problem state ->
           let solver = Solver.first_supported [] in
           let x0 = param "x0" 4 in
-          let compiled = compile ~solver problem |> Result.get_ok in
+          let compiled = compile ~solver problem in
           solve compiled ~params:[ bind x0 state ] |> Result.get_ok|}
     );
     ( "lasso",
