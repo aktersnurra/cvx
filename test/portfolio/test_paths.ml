@@ -62,7 +62,14 @@ let test_by_hand () =
   exact "cdar" 0.15 (cdar ~level:0.6 path);
   exact "a path that only rises" 0. (max_drawdown [| 0.; 0.1; 0.1; 0.3 |]);
   exact "a path that only falls" 0.3 (max_drawdown [| 0.; -0.1; -0.3 |]);
-  exact "one period" 0. (max_drawdown [| -0.2 |]);
+  (* The path starts from zero, before its first entry: a loss in the first
+     period is a fall. *)
+  exact "one period" 0.2 (max_drawdown [| -0.2 |]);
+  exact "a loss before any gain" 0.3 (max_drawdown [| -0.3; -0.3; -0.3 |]);
+  exact "steady losses" 0.3
+    (max_drawdown (Array.init 3 (fun t -> -0.1 *. float_of_int (t + 1))));
+  exact "mean fall from the start" 0.2 (average_drawdown [| -0.1; -0.2; -0.3 |]);
+  exact "a gain first" 0. (max_drawdown [| 0.2 |]);
   let p = Cvx.vec path in
   List.iter
     (fun (name, solver) ->
@@ -70,8 +77,12 @@ let test_by_hand () =
       close (name ^ " mean fall") 0.07 (least solver (Risk.average_drawdown p));
       close (name ^ " cdar") 0.15 (least solver (Risk.cdar ~level:0.6 p)))
     both;
-  close "one period, as an expression" 0.
-    (least scs (Risk.max_drawdown (Cvx.vec [| -0.2 |])))
+  close "one period, as an expression" 0.2
+    (least scs (Risk.max_drawdown (Cvx.vec [| -0.2 |])));
+  close "a loss before any gain, as an expression" 0.3
+    (least scs (Risk.max_drawdown (Cvx.vec [| -0.3; -0.3; -0.3 |])));
+  close "a gain first, as an expression" 0.
+    (least scs (Risk.max_drawdown (Cvx.vec [| 0.2 |])))
 
 let some tc label =
   let n = draw tc ~label:"length" (integers ~min_value:1 ~max_value:15 ()) in
@@ -128,14 +139,14 @@ let drawdowns_are_ordered tc =
   require tc ~msg:"no fall is negative" (0. <=~ average_drawdown path);
   require tc ~msg:"mean <= cdar" (average_drawdown path <=~ cdar ~level path);
   require tc ~msg:"cdar <= largest" (cdar ~level path <=~ max_drawdown path);
-  (* Raising the whole path changes nothing. *)
-  let shift =
-    draw tc ~label:"shift" (floats ~min_value:(-5.) ~max_value:5. ())
-  in
-  require tc ~msg:"a shifted path has the same falls"
-    (Float.abs
-       (max_drawdown (Array.map (fun c -> c +. shift) path) -. max_drawdown path)
-    <= 1e-9)
+  (* The path starts at zero: writing the zero out changes nothing. *)
+  require tc ~msg:"a leading zero changes nothing"
+    (Float.abs (max_drawdown (Array.append [| 0. |] path) -. max_drawdown path)
+    <= 1e-9);
+  (* Raising every point after the start deepens no fall. *)
+  let rise = draw tc ~label:"rise" (floats ~min_value:0. ~max_value:5. ()) in
+  require tc ~msg:"a raised path falls no further"
+    (max_drawdown (Array.map (fun c -> c +. rise) path) <=~ max_drawdown path)
 
 (* Equal losses have no tail to speak of. For two losses of 0 and 1 at
    level 1/2 the function of t is t log ((1 + e^(1/t)) / 2) + t log 2
@@ -163,16 +174,8 @@ let evar_expression_agrees_with_value tc =
     |> Array.of_list
   in
   let level =
-    draw tc ~label:"level" (floats ~min_value:0.1 ~max_value:0.9 ())
+    draw tc ~label:"level" (floats ~min_value:0.1 ~max_value:0.99 ())
   in
-  (* When the worst loss has probability 1 - level or more, the infimum is
-     that loss, approached as the scale goes to zero and never reached: the
-     cone form then has no minimizer for a solver to find. *)
-  let worst = Risk.Value.worst_case losses in
-  let at_worst =
-    Array.fold_left (fun k l -> if l = worst then k + 1 else k) 0 losses
-  in
-  assume tc (float_of_int at_worst /. float_of_int n < 0.8 *. (1. -. level));
   let expected = Risk.Value.evar ~level losses in
   let actual = least_of tc (Risk.evar ~level (Cvx.vec losses)) in
   note tc (Printf.sprintf "expected %.9g, got %.9g" expected actual);
@@ -318,6 +321,28 @@ let test_drawdown_limit_by_period () =
       close_arr name [| 1. /. 3.; 2. /. 3. |] (Solution.value sol w))
     both
 
+(* A loss in the first period counts. The first asset loses half its value
+   at once and the second barely moves; per unit of the first held, a, the
+   path is (0.01 - 0.51 a, -0.48 a, 0.01 - 0.47 a). Up to a = 1/51 the first
+   point is a gain and the fall after it, 0.01 - 0.03 a, shrinks; beyond, the
+   path starts with a loss and the fall is 0.48 a. The least is at 1/51. *)
+let test_first_period_loss () =
+  let open Cvx in
+  let w = var 2 in
+  let d =
+    Risk.max_drawdown
+      (Return.cumulative
+         [| [| -0.5; 0.01 |]; [| 0.02; -0.01 |]; [| 0.02; 0.01 |] |]
+         w)
+  in
+  let sol =
+    solved scs
+      (minimize d.value
+         ~subject_to:[ d.subject_to; Limit.budget w; Limit.long_only w ])
+  in
+  close_arr "weights" [| 1. /. 51.; 50. /. 51. |] (Solution.value sol w);
+  close "fall" (0.48 /. 51.) (Solution.objective sol)
+
 let raises f =
   match f () with _ -> false | exception Invalid_argument _ -> true
 
@@ -328,6 +353,10 @@ let test_inputs () =
   rejected "evar level" (fun () -> Risk.evar ~level:0. p);
   rejected "value: evar level" (fun () -> Risk.Value.evar ~level:1.5 path);
   rejected "value: no path" (fun () -> Risk.Value.max_drawdown [||]);
+  rejected "value: a path with an entry that is not a number" (fun () ->
+      Risk.Value.max_drawdown [| 0.; Float.nan |]);
+  rejected "value: losses with an entry that is not a number" (fun () ->
+      Risk.Value.evar ~level:0.5 [| 0.; Float.nan |]);
   rejected "value: no path, mean" (fun () -> Risk.Value.average_drawdown [||]);
   rejected "value: no path, cdar" (fun () -> Risk.Value.cdar ~level:0.5 [||]);
   rejected "value: no losses, evar" (fun () -> Risk.Value.evar ~level:0.5 [||])
@@ -347,6 +376,7 @@ let () =
           case "ordered" (property drawdowns_are_ordered);
           case "limits decide the answer" test_drawdown_limits;
           case "the falls themselves" test_drawdown_vector;
+          case "a loss in the first period" test_first_period_loss;
           case "a limit by period" test_drawdown_limit_by_period;
           case "named in an infeasible problem" test_drawdown_named;
         ] );

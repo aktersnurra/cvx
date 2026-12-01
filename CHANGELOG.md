@@ -34,6 +34,27 @@
   needs a cone the solver lacks, `Failure` if the solver's setup fails. Both
   are mistakes in the program, not outcomes of the data. `Unsupported` is
   gone from `Cvx.error`; `solve` still returns a result.
+- `Cvx.solve` raises `Invalid_argument` for a parameter with no value, a
+  parameter bound twice and a warm start from another problem, and
+  `Cvx.bind` raises for a value that is not finite. `Missing_parameter`,
+  `Invalid_parameter` and `Invalid_warm_start` are gone from `Cvx.error`,
+  which is now only what depends on the numbers.
+- Fixes from a review of the portfolio library:
+  - Drawdown is measured from a start of zero, so a loss in the first period
+    is a fall. Before, the running maximum began at the first point of the
+    path and such a loss did not count, in the expressions and in
+    `Risk.Value`.
+  - `Formulation` weights raise when the scale is below a millionth of the
+    size of the solution. The fixed threshold of 1e-12 was never met at a
+    solver's usual accuracy, and absurd weights came back instead.
+  - `max_information_ratio` requires `~limits` with one that bounds the
+    weights (`Long_only`, `Lower`, `Upper` or `Leverage`); without one any
+    multiple of the best step has the same ratio.
+  - `Risk.Value` rejects entries and targets that are not finite.
+  - `huber_tracking_error` documents that it is an upper bound where nothing
+    pushes it down.
+  - The EVaR property no longer skips levels above about 0.84; the reason
+    given for skipping them was wrong.
 - `Cvx.inv_power x p`, `x^(-p)` on `x > 0`: convex and decreasing, for
   utilities with a negative power.
 - `examples/portfolio.ml`: a frontier, a least-CVaR portfolio and a run of

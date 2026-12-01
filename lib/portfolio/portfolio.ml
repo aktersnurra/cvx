@@ -270,7 +270,9 @@ module Risk = struct
       value = affine (sub ceiling path);
       subject_to =
         Constraint.all
-          (List.map (Constraint.named "drawdown") (ge ceiling path :: rising));
+          (List.map
+             (Constraint.named "drawdown")
+             (ge ceiling path :: ge ceiling (const 0.0) :: rising));
     }
 
   let max_drawdown path =
@@ -308,6 +310,11 @@ module Risk = struct
   module Value = struct
     let checked name losses =
       if Array.length losses = 0 then invalid "Risk.Value.%s: no losses" name;
+      Array.iteri
+        (fun i l ->
+          if not (Float.is_finite l) then
+            invalid "Risk.Value.%s: entry %d is %g" name i l)
+        losses;
       float_of_int (Array.length losses)
 
     let total = Array.fold_left ( +. ) 0.0
@@ -327,6 +334,8 @@ module Risk = struct
 
     let lower_partial_moment ~order ?(target = 0.0) losses =
       check_order order;
+      if not (Float.is_finite target) then
+        invalid "Risk.Value.lower_partial_moment: target %g" target;
       ignore (checked "lower_partial_moment" losses);
       mean_by (fun l -> Float.pow (Float.max 0.0 (l +. target)) order) losses
 
@@ -353,7 +362,7 @@ module Risk = struct
 
     let falls name path =
       ignore (checked name path);
-      let ceiling = ref Float.neg_infinity in
+      let ceiling = ref 0.0 in
       Array.map
         (fun level ->
           ceiling := Float.max !ceiling level;
@@ -505,10 +514,13 @@ module Formulation = struct
       }
 
   (* x / sum x *)
+  (* A solver leaves the scale near zero, not at it, where there is none:
+     small against the entries it is the sum of. *)
   let normalized name sol x =
     let x = Solution.value sol x in
     let total = Array.fold_left ( +. ) 0.0 x in
-    if not (total > 1e-12) then
+    let size = Array.fold_left (fun s v -> s +. Float.abs v) 0.0 x in
+    if not (total > 1e-6 *. size) then
       invalid
         "Formulation.%s: the solution has no positive total to scale to weights"
         name;
@@ -569,7 +581,18 @@ module Formulation = struct
   let max_sharpe ?(risk_free = 0.0) ?(limits = []) ~mu sigma =
     ratio "max_sharpe" ~benchmark:None ~risk_free ~limits ~mu sigma
 
-  let max_information_ratio ?(limits = []) ~mu ~benchmark sigma =
+  let max_information_ratio ~limits ~mu ~benchmark sigma =
+    if
+      not
+        (List.exists
+           (function
+             | Long_only | Lower _ | Upper _ | Leverage _ -> true
+             | Return_at_least _ | Exposure _ -> false)
+           limits)
+    then
+      invalid
+        "Formulation.max_information_ratio: no limit on the weights; one of \
+         Long_only, Lower, Upper or Leverage is needed";
     ratio "max_information_ratio" ~benchmark:(Some benchmark) ~risk_free:0.0
       ~limits ~mu sigma
 

@@ -203,6 +203,20 @@ let test_max_information_ratio () =
       ("benchmark at a corner", [| 1.; 0.; 0. |]);
     ]
 
+(* At a solver's usual accuracy the scale is small and not zero. It is
+   still no scale to divide by. *)
+let test_max_sharpe_unattained_at_default_accuracy () =
+  let f = Formulation.max_sharpe ~risk_free:0.18 ~mu sigma in
+  List.iter
+    (fun (name, solver) ->
+      let sol = solved solver f.problem in
+      Alcotest.(check bool)
+        name true
+        (match f.weights sol with
+        | _ -> false
+        | exception Invalid_argument _ -> true))
+    [ ("OSQP", Cvx_osqp.solver ()); ("SCS", Cvx_scs.solver ()) ]
+
 (* A benchmark that holds only the asset with the highest return cannot be
    beaten without going short. *)
 let test_information_ratio_without_excess () =
@@ -354,7 +368,7 @@ let test_tracking_scenarios () =
       let sol = solved solver problem in
       close_arr name [| 0.3; 0.7 |] (Solution.value sol w);
       close (name ^ " error") 0. (Solution.objective sol))
-    [ ("SCS", scs) ];
+    both;
   (* Against a benchmark of zero, (1, 0) misses by the first column:
      (0.01 + 0.04 + 0.09) / 3. *)
   close "at given weights" (0.14 /. 3.)
@@ -430,7 +444,16 @@ let test_inputs () =
   rejected "negative radius" (fun () ->
       Return.worst_case_expected mu ~radius:(-1.) ~shape:sigma (Cvx.var 2));
   rejected "a benchmark weight per asset" (fun () ->
-      Formulation.max_information_ratio ~mu ~benchmark:[| 1. |] sigma);
+      Formulation.max_information_ratio ~limits:[ Long_only ] ~mu
+        ~benchmark:[| 1. |] sigma);
+  (* With nothing to bound the weights, any multiple of the best step from
+     the benchmark is as good as another. *)
+  rejected "an information ratio with no limits" (fun () ->
+      Formulation.max_information_ratio ~limits:[] ~mu ~benchmark:[| 0.5; 0.5 |]
+        sigma);
+  rejected "an information ratio with no limit on the weights" (fun () ->
+      Formulation.max_information_ratio ~limits:[ Return_at_least 0.1 ] ~mu
+        ~benchmark:[| 0.5; 0.5 |] sigma);
   rejected "a Huber threshold of zero" (fun () ->
       Risk.huber_tracking_error [| mu; mu |] ~benchmark:mu ~threshold:0.
         (Cvx.var 2));
@@ -452,6 +475,8 @@ let () =
           case "closed forms" test_max_sharpe;
           case "no excess return" test_max_sharpe_without_excess;
           case "no best ratio" test_max_sharpe_unattained;
+          case "no best ratio, at default accuracy"
+            test_max_sharpe_unattained_at_default_accuracy;
           case "information ratio" test_max_information_ratio;
           case "no return above the benchmark"
             test_information_ratio_without_excess;

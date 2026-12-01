@@ -100,6 +100,10 @@ module Risk : sig
       counts as [M (2 |miss| - M)] instead of its square, so that a few large
       misses do not decide the answer.
 
+      The expression contains variables of its own, as {!cvar} does: it has the
+      stated value in a minimized objective or an upper bound that is active,
+      and is an upper bound on it elsewhere.
+
       @raise Invalid_argument
         if the lengths disagree or the threshold is not positive. *)
 
@@ -211,6 +215,10 @@ module Risk : sig
       limit on every period or as the losses of another measure. The constraint
       is named ["drawdown"].
 
+      The path is taken to start at zero before its first entry, so a loss in
+      the first period is a fall. This holds for every drawdown measure here and
+      in {!Value}.
+
       Each entry is no less than the true fall, and equal to it when something
       pushes it down, which a limit from above or a measure that is minimized
       does. *)
@@ -239,8 +247,8 @@ module Risk : sig
 
   (** The same measures of given numbers, for reporting.
 
-      Each raises [Invalid_argument] on an empty array, and on the arguments its
-      counterpart above rejects. *)
+      Each raises [Invalid_argument] on an empty array, on an entry that is not
+      finite, and on the arguments its counterpart above rejects. *)
   module Value : sig
     val mean_absolute_deviation : float array -> float
     val semivariance : float array -> float
@@ -386,22 +394,28 @@ module Formulation : sig
 
       [weights] raises [Invalid_argument] if the solution cannot be scaled to
       weights that sum to one, which happens when the best ratio is only
-      approached by ever more leveraged portfolios.
+      approached by ever more leveraged portfolios. The test is that the scale
+      is below a millionth of the size of the solution, since a solver leaves it
+      near zero and not at it.
 
       @raise Invalid_argument if the dimensions disagree. *)
 
   val max_information_ratio :
-    ?limits:limit list -> mu:float array -> benchmark:float array -> Psd.t -> t
+    limits:limit list -> mu:float array -> benchmark:float array -> Psd.t -> t
   (** The fully invested portfolio with the largest ratio of expected return
       above the benchmark portfolio's to the volatility of the difference from
       it. The limits are on the portfolio, not on the difference.
 
-      Every step from the benchmark in the best direction has the same ratio, so
-      the weights are one of many with that ratio: which one is up to the
-      solver, within the limits. [weights] raises as for {!max_sharpe} when the
-      solution cannot be scaled.
+      Every step from the benchmark in the best direction has the same ratio,
+      however long, so something has to bound the weights: one of [Long_only],
+      [Lower], [Upper] or [Leverage] is required. Within the limits the weights
+      are one of many with that ratio; which one is up to the solver.
 
-      @raise Invalid_argument if the dimensions disagree. *)
+      The problem is infeasible when no portfolio within the limits earns more
+      than the benchmark.
+
+      @raise Invalid_argument
+        if the dimensions disagree or no limit bounds the weights. *)
 
   val risk_parity : ?budgets:float array -> Psd.t -> t
   (** The long-only, fully invested portfolio in which the assets contribute to

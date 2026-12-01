@@ -120,6 +120,36 @@ let test_frontier () =
         [ 0.5; 1.; 2.; 5.; 20. ])
     both
 
+(* The forecast as a parameter: the same answers as with it as a constant,
+   from one compiled problem. *)
+let test_forecast_by_parameter () =
+  let open Cvx in
+  let open Syntax in
+  let w = var 2 and forecast = param "forecast" 2 in
+  let problem m =
+    maximize
+      (m - (nonneg 1. * Risk.variance sigma w))
+      ~subject_to:[ Limit.budget w ]
+  in
+  List.iter
+    (fun (name, solver) ->
+      let compiled =
+        compile ~solver (problem (Return.expected_param forecast w))
+      in
+      List.iter
+        (fun values ->
+          let expected =
+            Solution.value
+              (solved solver (problem (Return.expected values w)))
+              w
+          in
+          let sol = solve compiled ~params:[ bind forecast values ] |> ok in
+          close_arr
+            (Printf.sprintf "%s, forecast (%g, %g)" name values.(0) values.(1))
+            expected (Solution.value sol w))
+        [ mu; [| 0.3; -0.1 |]; [| 0.; 0. |] ])
+    both
+
 (* Maximizing the return alone, the limits decide the answer. *)
 let test_limits () =
   let open Cvx in
@@ -448,6 +478,7 @@ let () =
           case "minimum variance" test_minimum_variance;
           case "risk-adjusted return" test_mean_variance;
           case "frontier by parameter" test_frontier;
+          case "forecast by parameter" test_forecast_by_parameter;
           case "volatility" test_volatility;
           case "covariance by parameter" test_covariance_by_parameter;
           case "exposures" test_exposures;

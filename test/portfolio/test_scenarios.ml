@@ -280,6 +280,14 @@ let test_inputs () =
   rejected "value: order below 1" (fun () ->
       Risk.Value.lower_partial_moment ~order:0.5 losses);
   rejected "value: no losses" (fun () -> Risk.Value.cvar ~level:0.5 [||]);
+  rejected "value: a loss that is not a number, cvar" (fun () ->
+      Risk.Value.cvar ~level:0.5 [| Float.nan; 1.; 2. |]);
+  rejected "value: a loss that is not a number, worst case" (fun () ->
+      Risk.Value.worst_case [| Float.nan; 1. |]);
+  rejected "value: an infinite loss" (fun () ->
+      Risk.Value.semivariance [| Float.infinity; 1. |]);
+  rejected "value: a target that is not a number" (fun () ->
+      Risk.Value.lower_partial_moment ~order:1. ~target:Float.nan [| 1. |]);
   rejected "value: no losses, worst case" (fun () -> Risk.Value.worst_case [||]);
   rejected "value: no losses, deviation" (fun () ->
       Risk.Value.mean_absolute_deviation [||]);
