@@ -191,6 +191,66 @@ let test_factor_model () =
           (Cvx.vec w))).(0)
 ;;
 
+(* Sixty assets, where only the leading factors are worked out and not the
+   whole decomposition. The variances are numpy's largest eigenvalues of the
+   same matrix; and whatever the method, the loadings must be eigenvectors:
+   orthonormal, and each mapped by the covariance to itself times its
+   variance. *)
+let test_leading_factors () =
+  let periods = 200
+  and assets = 60 in
+  let fl = float_of_int in
+  let r =
+    Array.init periods (fun t ->
+      let t = fl t in
+      Array.init assets (fun i ->
+        let i = fl i in
+        (0.02 *. Float.sin (0.11 *. t) *. Float.cos (0.5 *. i))
+        +. (0.012 *. Float.cos (0.37 *. t) *. Float.sin ((0.21 *. i) +. 1.0))
+        +. (0.008 *. Float.sin (0.05 *. t *. t) *. (i /. fl assets))
+        +. (0.004 *. Float.sin ((1.7 *. t) +. (2.3 *. i *. i)))
+        +. (0.003 *. Float.cos (0.9 *. t *. (i +. 1.0)))))
+  in
+  let c = Estimate.covariance r in
+  let sigma = Cvx.Psd.to_matrix c in
+  let expected =
+    [| 6.029055547270269e-03
+     ; 2.169520408821087e-03
+     ; 6.691141440571828e-04
+     ; 2.713482422069627e-04
+     ; 1.884517847557726e-04
+     ; 7.742334070017122e-06
+    |]
+  in
+  List.iter
+    (fun factors ->
+       let m = Estimate.factor_model ~factors c in
+       let variances =
+         Array.init factors (fun a -> (Cvx.Psd.to_matrix m.factor_cov).(a).(a))
+       in
+       Alcotest.(check (array (float 1e-12)))
+         (Printf.sprintf "%d variances" factors)
+         (Array.sub expected 0 factors)
+         variances;
+       for a = 0 to factors - 1 do
+         for b = 0 to factors - 1 do
+           let dot = ref 0. in
+           Array.iter (fun row -> dot := !dot +. (row.(a) *. row.(b))) m.loadings;
+           Alcotest.(check (float 1e-9)) "orthonormal" (if a = b then 1. else 0.) !dot
+         done;
+         Array.iteri
+           (fun i row ->
+              let mapped = ref 0. in
+              Array.iteri (fun j s -> mapped := !mapped +. (s *. m.loadings.(j).(a))) row;
+              Alcotest.(check (float 1e-11))
+                "an eigenvector"
+                (variances.(a) *. m.loadings.(i).(a))
+                !mapped)
+           sigma
+       done)
+    [ 1; 4; 6 ]
+;;
+
 (* A variance far below the others is kept too. *)
 let test_small_variances () =
   let c = Cvx.Psd.of_factor ~diag:[| 1.; 1e-11 |] [| [| 0.; 0. |] |] in
@@ -476,6 +536,7 @@ let () =
         ; case "shrinkage" test_shrink
         ; case "factor model" test_factor_model
         ; case "small variances" test_small_variances
+        ; case "leading factors of many assets" test_leading_factors
         ] )
     ; ( "Black and Litterman"
       , [ case "implied returns" test_implied_returns

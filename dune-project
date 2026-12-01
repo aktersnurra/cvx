@@ -45,7 +45,7 @@
  (name cvx-scs)
  (synopsis "SCS solver for cvx")
  (description
-  "Bindings to the SCS conic solver. Requires SCS 3.2 installed on the system.")
+  "Bindings to the SCS conic solver. Requires SCS 3.3 installed on the system.")
  (depends
   (ocaml (>= 5.3))
   (cvx (= :version))
@@ -56,6 +56,20 @@
   (hegel :with-test))
  (tags
   (optimization "conic-programming" scs)))
+
+(package
+ (name cvx-clarabel)
+ (synopsis "Clarabel solver for cvx")
+ (description
+  "Bindings to the Clarabel interior-point conic solver. Requires the C library of Clarabel.cpp 0.11, built with semidefinite support, installed on the system.")
+ (depends
+  (ocaml (>= 5.3))
+  (cvx (= :version))
+  (ctypes (>= 0.20))
+  ctypes-foreign
+  (alcotest :with-test))
+ (tags
+  (optimization "conic-programming" clarabel)))
 
 (package
  (name cvx-allocation)

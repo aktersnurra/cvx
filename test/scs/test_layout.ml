@@ -8,6 +8,7 @@ let () =
       ; Struct scs_data
       ; Struct scs_cone
       ; Struct scs_solution
+      ; Struct aa_stats
       ; Struct scs_info
       ]
   in

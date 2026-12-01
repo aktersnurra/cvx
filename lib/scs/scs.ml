@@ -115,7 +115,7 @@ let default_settings =
   ; verbose = false
   ; warm_start = false
   ; acceleration_lookback = 10
-  ; acceleration_interval = 10
+  ; acceleration_interval = 5
   }
 ;;
 

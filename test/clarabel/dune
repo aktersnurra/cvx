@@ -1,0 +1,36 @@
+(copy_files# ../support/gc_stress.ml)
+
+(copy_files# ../support/layout_check.ml)
+
+; The bindings are private to the library, so the layout test compiles its own
+; copy of the same source file.
+
+(copy_files# ../../lib/clarabel/bindings.ml)
+
+; The environment makes a use-after-free or a corrupted heap fail the test
+; (see test/scs/dune).
+
+(test
+ (name test_clarabel)
+ (package cvx-clarabel)
+ (modules test_clarabel gc_stress)
+ (libraries cvx cvx-clarabel alcotest)
+ (action
+  (setenv
+   MALLOC_PERTURB_
+   165
+   (setenv
+    MALLOC_CHECK_
+    3
+    (setenv
+     LD_PRELOAD
+     libc_malloc_debug.so.0
+     (run %{test}))))))
+
+; Checks the struct definitions in bindings.ml against the installed header.
+
+(test
+ (name test_layout)
+ (package cvx-clarabel)
+ (modules test_layout layout_check bindings)
+ (libraries ctypes ctypes.foreign))

@@ -14,6 +14,21 @@ let to_carray ~t ~f arr =
   ca, CArray.start ca
 ;;
 
+(* The structs below are those of SCS 3.3, which added fields to the settings
+   and to the info in the middle of both. An older library would read and
+   write them at the wrong places, so it is refused here. *)
+let () =
+  let version = Foreign.foreign ~from:lib "scs_version" (void @-> returning string) () in
+  match List.map int_of_string_opt (String.split_on_char '.' version) with
+  | Some major :: Some minor :: _ when major > 3 || (major = 3 && minor >= 3) -> ()
+  | _ ->
+    failwith
+      (Printf.sprintf
+         "cvx-scs needs SCS 3.3 or later, and libscsdir.so is version %s. \
+          scripts/install-solvers.sh in the cvx repository builds and installs one."
+         version)
+;;
+
 let scs_int = int
 let scs_float = double
 
@@ -43,6 +58,7 @@ module Settings = struct
   let normalize = field scs_settings "normalize" scs_int
   let scale = field scs_settings "scale" scs_float
   let adaptive_scale = field scs_settings "adaptive_scale" scs_int
+  let adaptive_diag_scale = field scs_settings "adaptive_diag_scale" scs_int
   let rho_x = field scs_settings "rho_x" scs_float
   let max_iters = field scs_settings "max_iters" scs_int
   let eps_abs = field scs_settings "eps_abs" scs_float
@@ -54,6 +70,13 @@ module Settings = struct
   let warm_start = field scs_settings "warm_start" scs_int
   let acceleration_lookback = field scs_settings "acceleration_lookback" scs_int
   let acceleration_interval = field scs_settings "acceleration_interval" scs_int
+  let acceleration_type_1 = field scs_settings "acceleration_type_1" scs_int
+
+  let acceleration_regularization =
+    field scs_settings "acceleration_regularization" scs_float
+  ;;
+
+  let acceleration_relaxation = field scs_settings "acceleration_relaxation" scs_float
   let write_data_filename = field scs_settings "write_data_filename" (ptr_opt char)
   let log_csv_filename = field scs_settings "log_csv_filename" (ptr_opt char)
 end
@@ -111,6 +134,25 @@ end
 
 let () = seal scs_solution
 
+type aa_stats
+
+let aa_stats : aa_stats structure typ = structure "AaStats"
+
+module Aa_stats = struct
+  let iter = field aa_stats "iter" scs_int
+  let n_accept = field aa_stats "n_accept" scs_int
+  let n_reject_lapack = field aa_stats "n_reject_lapack" scs_int
+  let n_reject_rank0 = field aa_stats "n_reject_rank0" scs_int
+  let n_reject_nonfinite = field aa_stats "n_reject_nonfinite" scs_int
+  let n_reject_weight_cap = field aa_stats "n_reject_weight_cap" scs_int
+  let n_safeguard_reject = field aa_stats "n_safeguard_reject" scs_int
+  let last_rank = field aa_stats "last_rank" scs_int
+  let last_aa_norm = field aa_stats "last_aa_norm" scs_float
+  let last_regularization = field aa_stats "last_regularization" scs_float
+end
+
+let () = seal aa_stats
+
 type scs_info
 
 let scs_info : scs_info structure typ = structure "ScsInfo"
@@ -135,6 +177,7 @@ module Info = struct
   let comp_slack = field scs_info "comp_slack" scs_float
   let rejected_accel_steps = field scs_info "rejected_accel_steps" scs_int
   let accepted_accel_steps = field scs_info "accepted_accel_steps" scs_int
+  let aa_stats = field scs_info "aa_stats" aa_stats
   let lin_sys_time = field scs_info "lin_sys_time" scs_float
   let cone_time = field scs_info "cone_time" scs_float
   let accel_time = field scs_info "accel_time" scs_float

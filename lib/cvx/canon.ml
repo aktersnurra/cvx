@@ -96,7 +96,10 @@ let rec lin st (e : Expr.t) : Lin_expr.t =
   | Scale_param (p, a) ->
     (try Array.map (scale_param_row { param = p.id; index = 0 }) (lin st a) with
      | Lin_expr.Not_affine msg -> raise (Unsupported msg))
-  | Linear (l, a) -> Lin_expr.apply l.rows (lin st a)
+  | Linear (l, a) ->
+    if l.running
+    then Lin_expr.running_sums (lin st a)
+    else Lin_expr.apply l.rows (lin st a)
   | Concat es -> Array.concat (List.map (lin st) es)
   | Dot_param (p, x) ->
     (try [| Lin_expr.dot_param (lin st p) (lin st x) |] with

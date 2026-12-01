@@ -37,6 +37,9 @@ and node =
 and linear =
   { rows : (int * float) list array
   ; show : string -> string
+  ; running : bool
+    (* [rows] are the running sums: row i is entries 0 to i. Said so that
+          they can be formed one from the last, and not each from scratch. *)
   }
 
 (* Ids only need to be distinct. *)
@@ -122,7 +125,9 @@ let describe e =
 
 (* Affine constructors *)
 
-let linear ~show rows e = { dim = Array.length rows; node = Linear ({ rows; show }, e) }
+let linear ?(running = false) ~show rows e =
+  { dim = Array.length rows; node = Linear ({ rows; show; running }, e) }
+;;
 
 let broadcast e dim =
   if e.dim = dim
@@ -187,6 +192,7 @@ let slice e ~pos ~len =
 
 let cumsum e =
   linear
+    ~running:true
     ~show:(Printf.sprintf "cumsum(%s)")
     (Array.init e.dim (fun i -> List.init (i + 1) (fun k -> k, 1.0)))
     e

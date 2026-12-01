@@ -57,12 +57,58 @@ let add (a : t) (b : t) : t = Array.map2 add_row a b
 let neg (a : t) : t = Array.map neg_row a
 let scale k (a : t) : t = Array.map (scale_row k) a
 
+(* The same row with one term per column and per parameter entry. A row that
+   is a combination of many rows over the same columns, such as the sum of a
+   thousand scenario returns, otherwise carries a term for every one of them
+   into everything built on it. *)
+let merged (r : row) : row =
+  let collect terms =
+    let totals = Hashtbl.create 16 in
+    let order = ref [] in
+    List.iter
+      (fun (key, c) ->
+         match Hashtbl.find_opt totals key with
+         | Some total -> total := !total +. c
+         | None ->
+           Hashtbl.add totals key (ref c);
+           order := key :: !order)
+      terms;
+    List.rev_map (fun key -> key, !(Hashtbl.find totals key)) !order
+  in
+  { vars = collect r.vars
+  ; pvars =
+      List.map
+        (fun ((j, p), c) -> j, p, c)
+        (collect (List.map (fun (j, p, c) -> (j, p), c) r.pvars))
+  ; const = r.const
+  ; pconst = collect r.pconst
+  }
+;;
+
 (* Row i of the result is sum_k m_ik * e_k. *)
 let apply (m : (int * float) list array) (e : t) : t =
   Array.map
     (fun entries ->
-       List.fold_left (fun acc (k, c) -> add_row acc (scale_row c e.(k))) zero_row entries)
+       let row =
+         List.fold_left
+           (fun acc (k, c) -> add_row acc (scale_row c e.(k)))
+           zero_row
+           entries
+       in
+       match entries with
+       | [] | [ _ ] -> row
+       | _ -> merged row)
     m
+;;
+
+(* Row i of the result is e_0 + ... + e_i, each formed from the one before. *)
+let running_sums (e : t) : t =
+  let total = ref zero_row in
+  Array.map
+    (fun row ->
+       total := merged (add_row !total row);
+       !total)
+    e
 ;;
 
 exception Not_affine of string

@@ -300,6 +300,38 @@ let test_inputs () =
     Risk.Value.lower_partial_moment ~order:1. [||])
 ;;
 
+(* Two years of days and forty assets compile in well under a second. The
+   measures about the mean, and a path, combine every scenario into every
+   row; when each row kept a term per scenario and asset this took most of a
+   minute. The limit is loose so that a slow machine does not trip it. *)
+let test_compiles_at_size () =
+  let assets = 40 in
+  let history periods =
+    Array.init periods (fun t ->
+      Array.init assets (fun i -> 0.01 *. Float.sin (float_of_int ((7 * t) + (13 * i)))))
+  in
+  let r = history 500 in
+  let w = Cvx.var assets in
+  let limits = [ Limit.budget w; Limit.long_only w ] in
+  let losses = Cvx.neg (Return.scenarios r w) in
+  (* A path of ten years of days. *)
+  let fall = Risk.max_drawdown (Return.cumulative (history 2500) w) in
+  List.iter
+    (fun (name, problem) ->
+       let started = Sys.time () in
+       ignore (Cvx.compile ~solver:osqp problem);
+       let taken = Sys.time () -. started in
+       Alcotest.(check bool)
+         (Printf.sprintf "%s compiled in %.1f s" name taken)
+         true
+         (taken < 5.))
+    [ ( "mean absolute deviation"
+      , Cvx.minimize (Risk.mean_absolute_deviation losses) ~subject_to:limits )
+    ; "semivariance", Cvx.minimize (Risk.semivariance losses) ~subject_to:limits
+    ; "drawdown", Cvx.minimize fall.value ~subject_to:(fall.subject_to :: limits)
+    ]
+;;
+
 let () =
   let case name f = Alcotest.test_case name `Quick f in
   Alcotest.run
@@ -318,6 +350,7 @@ let () =
       , [ case "least risk" test_least_risk
         ; case "no spread" test_no_spread
         ; case "shortfall limit" test_shortfall_limit
+        ; case "compiles at size" test_compiles_at_size
         ] )
     ]
 ;;

@@ -1,6 +1,6 @@
 # cvx
 
-Convex optimization for OCaml. Native bindings to [OSQP](https://osqp.org) and [SCS](https://www.cvxgrp.org/scs/) solvers via ctypes.
+Convex optimization for OCaml. Native bindings to the [OSQP](https://osqp.org), [SCS](https://www.cvxgrp.org/scs/) and [Clarabel](https://clarabel.org) solvers via ctypes.
 
 ## Status
 
@@ -8,6 +8,10 @@ Convex optimization for OCaml. Native bindings to [OSQP](https://osqp.org) and [
 - **cvx-osqp** — OSQP: linear and quadratic programs ✓
 - **cvx-scs** — SCS: also second-order, semidefinite, exponential and power
   cones ✓
+- **cvx-clarabel** — Clarabel: the same cones, with an interior-point
+  method. It takes a few tens of iterations at any scaling and gives
+  answers to many digits. It has no warm start, and a change of data sets
+  the problem up again ✓
 - Symmetric matrix variables and the semidefinite cone (`Cvx.Sym`,
   `lambda_max`, `log_det`), solved by SCS
 
@@ -188,6 +192,16 @@ with them:
 - A solver that cannot reach the tolerance returns `Error Iteration_limit`
   instead of an inaccurate answer. A trading loop should handle it, by
   keeping the previous holdings or solving again with looser settings.
+- Use SCS or Clarabel for the linear programs, least CVaR and least
+  drawdown. At real sizes (500 scenarios, 50 to 100 assets) they take a
+  tenth of a second to a second. OSQP does not converge on them at the
+  tight settings above.
+- Clarabel (`Cvx_clarabel.solver ()`) needs no settings. With its defaults
+  it agreed with the reference to ten digits or more on every problem of
+  that run, and it was as fast as the others or faster. Use it for a
+  problem that you solve once. For a problem that you solve each period
+  with new numbers, OSQP and SCS start from the last answer. Clarabel
+  cannot. At 500 assets Clarabel was not faster than OSQP or SCS.
 - OSQP does not converge on some problems whose solution is exactly zero
   (nothing worth trading) or has several equally good answers. SCS solves
   those. `Cvx.Solver.first_supported` picks by problem class, not by this,
@@ -283,7 +297,8 @@ Scs.solve ~warm_start:true ~prev_sol:prev t ()
 lib/
 ├── cvx/     package cvx: pure OCaml. The DSL, canonicalization, the solver interface
 ├── osqp/    package cvx-osqp: bindings and safe API (library cvx-osqp.raw), adapter (cvx-osqp)
-└── scs/     package cvx-scs: bindings and safe API (library cvx-scs.raw), adapter (cvx-scs)
+├── scs/     package cvx-scs: bindings and safe API (library cvx-scs.raw), adapter (cvx-scs)
+└── clarabel/ package cvx-clarabel: bindings and adapter (cvx-clarabel)
 examples/    runnable problems
 test/        one directory per package, plus integration/ for both solvers together
 formal/      Lean model of the curvature typing and its checks
@@ -291,9 +306,33 @@ formal/      Lean model of the curvature typing and its checks
 
 Matrices are passed in CSC form (`Cvx.Sparse.Csc`), with P as its upper triangle. Dimensions are checked at setup. Solver workspaces are cleaned up by a finaliser when they become unreachable.
 
-OSQP and SCS each bundle their own QDLDL, so each library is opened with `RTLD_LOCAL` rather than linked. Both can be used in one process.
+OSQP, SCS and Clarabel each contain their own QDLDL. Thus the bindings open each library with `RTLD_LOCAL` and do not link it. You can use all three in one process.
 
 ## Building
+
+The solvers are C libraries. Each package opens its library by name when a
+program starts, and needs only that library:
+
+- `cvx-osqp`: `libosqp.so`, OSQP 1.0.
+- `cvx-scs`: `libscsdir.so`, SCS 3.3 or later. The package refuses an older
+  library, because its structs have a different layout.
+- `cvx-clarabel`: `libclarabel_c.so`, Clarabel.cpp 0.11 with semidefinite
+  support.
+
+Install the libraries from the packages of your system. Or use the script,
+which builds them at the versions the bindings expect:
+
+```sh
+scripts/install-solvers.sh                  # into /usr/local, with doas or sudo
+scripts/install-solvers.sh --prefix DIR scs # one solver, somewhere else
+```
+
+The build of Clarabel needs `git` and `cargo`. It compiles its own OpenBLAS
+and takes several minutes.
+
+If the loader does not search the prefix, set `LD_LIBRARY_PATH` to its
+`lib` directory. Also set `CPATH` to its `include` directory. The tests
+that compare the struct layouts with the headers need it.
 
 ```sh
 opam install ctypes ctypes-foreign alcotest hegel

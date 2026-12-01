@@ -1,0 +1,5 @@
+(library
+ (name cvx_clarabel)
+ (public_name cvx-clarabel)
+ (private_modules bindings)
+ (libraries cvx ctypes ctypes.foreign))

@@ -21,8 +21,9 @@ let describe (Struct typ) =
   | _ -> invalid_arg "Layout_check: not a struct"
 ;;
 
-let c_program ~header structs =
+let c_program ~defines ~header structs =
   let b = Buffer.create 1024 in
+  List.iter (Printf.bprintf b "#define %s\n") defines;
   Printf.bprintf b "#include <stdio.h>\n#include <stddef.h>\n#include <%s>\n" header;
   Buffer.add_string b "int main(void) {\n";
   List.iter
@@ -46,13 +47,13 @@ let c_program ~header structs =
 let read_lines path = In_channel.with_open_text path In_channel.input_lines
 
 (* Returns the mismatches, one message each. Empty means the layouts agree. *)
-let mismatches ~header structs =
+let mismatches ?(defines = []) ~header structs =
   let structs = List.map describe structs in
   let source = Filename.temp_file "layout" ".c" in
   let exe = Filename.temp_file "layout" ".exe" in
   let out = Filename.temp_file "layout" ".out" in
   Out_channel.with_open_text source (fun oc ->
-    output_string oc (c_program ~header structs));
+    output_string oc (c_program ~defines ~header structs));
   let run cmd = if Sys.command cmd <> 0 then failwith ("failed: " ^ cmd) in
   run (Filename.quote_command "cc" [ source; "-o"; exe ]);
   run (Filename.quote_command exe ~stdout:out []);

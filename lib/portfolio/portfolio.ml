@@ -475,9 +475,27 @@ module Risk = struct
 end
 
 module Cost = struct
-  let linear ~rate z = norm1 (weighted "Cost.linear" rate z)
-  let quadratic ~rate z = sum_squares (weighted "Cost.quadratic" ~by:Float.sqrt rate z)
-  let borrow ~rate w = sum (neg_part (weighted "Cost.borrow" rate w))
+  (* [term (diag (by rate) x)], for a term of which a factor [c] on the rates
+     is a factor [c] on its value. The largest rate is taken outside, so that
+     what is inside has weights of at most one. A rate is small beside a
+     weight, and inside it makes the term's own variables as small: a cost of
+     a tenth of a percent, written [sum |0.001 z|], took OSQP two hundred
+     times the iterations of [0.001 sum |z|] and left it half a percent from
+     the best answer. *)
+  let costed name ?by rate x term =
+    ignore (weighted name rate x);
+    let largest = Array.fold_left Float.max 0.0 rate in
+    if largest = 0.0
+    then term (weighted name ?by rate x)
+    else
+      scale_nonneg
+        (nonneg largest)
+        (term (weighted name ?by (Array.map (fun r -> r /. largest) rate) x))
+  ;;
+
+  let linear ~rate z = costed "Cost.linear" rate z norm1
+  let quadratic ~rate z = costed "Cost.quadratic" ~by:Float.sqrt rate z sum_squares
+  let borrow ~rate w = costed "Cost.borrow" rate w (fun x -> sum (neg_part x))
   let turnover z = scale_nonneg (nonneg 0.5) (norm1 z)
 
   (* sum_i c_i |z_i|^(3/2) with c_i = coefficient * sigma_i / sqrt volume_i,
@@ -499,7 +517,12 @@ module Cost = struct
          then invalid "%s: the volume of asset %d is %g" name i v)
       volume;
     let rate = Array.mapi (fun i s -> coefficient *. s /. Float.sqrt volume.(i)) sigma in
-    sum (power_abs (weighted name ~by:(fun c -> Float.pow c (2.0 /. 3.0)) rate z) 1.5)
+    costed
+      name
+      ~by:(fun c -> Float.pow c (2.0 /. 3.0))
+      rate
+      z
+      (fun x -> sum (power_abs x 1.5))
   ;;
 end
 
@@ -849,6 +872,29 @@ module Estimate = struct
   (* The covariance as the rows sqrt weight_t * (r_t - mean): positive
      semidefinite by construction. With more periods than assets the product
      is formed, so that the factor has no more rows than there are assets. *)
+  (* The sum over the rows of row' row. Row by row and one triangle only: an
+     entry at a time, each summed over all the rows, is several times slower,
+     and it is the estimators' whole cost. *)
+  let products rows assets =
+    let total = Array.make_matrix assets assets 0.0 in
+    Array.iter
+      (fun (row : float array) ->
+         for i = 0 to assets - 1 do
+           let ri = row.(i)
+           and into = total.(i) in
+           for j = i to assets - 1 do
+             into.(j) <- into.(j) +. (ri *. row.(j))
+           done
+         done)
+      rows;
+    for i = 0 to assets - 1 do
+      for j = 0 to i - 1 do
+        total.(i).(j) <- total.(j).(i)
+      done
+    done;
+    total
+  ;;
+
   let weighted_covariance weights mean r assets =
     let rows =
       Array.mapi
@@ -859,11 +905,7 @@ module Estimate = struct
     in
     if Array.length rows <= assets
     then Psd.of_factor rows
-    else
-      Psd.of_matrix
-        (Array.init assets (fun i ->
-           Array.init assets (fun j ->
-             Array.fold_left (fun acc row -> acc +. (row.(i) *. row.(j))) 0.0 rows)))
+    else Psd.of_matrix (products rows assets)
   ;;
 
   let mean r =
@@ -945,13 +987,12 @@ module Estimate = struct
           0.0
           x
       in
+      let sums = products x assets in
       let trace = ref 0.0
       and squares = ref 0.0 in
       for i = 0 to assets - 1 do
         for j = 0 to assets - 1 do
-          let s =
-            Array.fold_left (fun acc row -> acc +. (row.(i) *. row.(j))) 0.0 x /. t
-          in
+          let s = sums.(i).(j) /. t in
           if i = j then trace := !trace +. s;
           squares := !squares +. (s *. s)
         done
@@ -1022,19 +1063,123 @@ module Estimate = struct
     ; specific : float array
     }
 
+  (* The [k] largest eigenvalues of a positive semidefinite matrix, largest
+     first, each with its vector.
+
+     For a few of many, the whole decomposition is wasted work. A block of
+     [k + 8] vectors is multiplied by the matrix and made orthonormal again,
+     over and over, which turns it towards the leading vectors; the matrix
+     seen from within the block is small, and its decomposition gives the
+     estimates and, with one more product, how far each is from exact. If
+     that does not settle, which happens when the eigenvalues past the block
+     are not much smaller than the ones wanted, the whole decomposition is
+     done after all. *)
+  let leading (m : float array array) k =
+    let n = Array.length m in
+    let sorted values vector count =
+      let order = Array.init (Array.length values) Fun.id in
+      Array.sort (fun i j -> Float.compare values.(j) values.(i)) order;
+      Array.init count (fun a -> values.(order.(a)), vector order.(a))
+    in
+    let whole () =
+      let values, vectors = eigen m in
+      sorted values (fun column -> Array.init n (fun i -> vectors.(i).(column))) k
+    in
+    let block = k + 8 in
+    if 2 * block >= n
+    then whole ()
+    else (
+      let inner (a : float array) (b : float array) =
+        let acc = ref 0.0 in
+        for i = 0 to n - 1 do
+          acc := !acc +. (a.(i) *. b.(i))
+        done;
+        !acc
+      in
+      let state = ref 1 in
+      let q =
+        Array.init block (fun _ ->
+          Array.init n (fun _ ->
+            state := ((!state * 1103515245) + 12345) land 0x3fffffff;
+            (float_of_int !state /. 1073741824.0) -. 0.5))
+      in
+      (* Gram-Schmidt, twice over for the rounding. False if a vector
+         vanishes. *)
+      let orthonormal () =
+        let sound = ref true in
+        Array.iteri
+          (fun a column ->
+             for _ = 1 to 2 do
+               for b = 0 to a - 1 do
+                 let along = inner column q.(b) in
+                 for i = 0 to n - 1 do
+                   column.(i) <- column.(i) -. (along *. q.(b).(i))
+                 done
+               done
+             done;
+             let length = Float.sqrt (inner column column) in
+             if length > 0.0
+             then
+               for i = 0 to n - 1 do
+                 column.(i) <- column.(i) /. length
+               done
+             else sound := false)
+          q;
+        !sound
+      in
+      let rec turn count =
+        if count > 300 || not (orthonormal ())
+        then whole ()
+        else (
+          let image =
+            Array.map (fun column -> Array.map (fun row -> inner row column) m) q
+          in
+          let within = Array.map (fun a -> Array.map (inner a) image) q in
+          let values, vectors = eigen within in
+          let combined columns j =
+            Array.init n (fun i ->
+              let acc = ref 0.0 in
+              Array.iteri
+                (fun a (column : float array) ->
+                   acc := !acc +. (column.(i) *. vectors.(a).(j)))
+                columns;
+              !acc)
+          in
+          let found = sorted values (fun j -> j) k in
+          let largest = Float.abs (fst found.(0)) in
+          let pairs =
+            Array.map (fun (value, j) -> value, combined q j, combined image j) found
+          in
+          let settled =
+            Array.for_all
+              (fun (value, vector, mapped) ->
+                 let off = ref 0.0 in
+                 for i = 0 to n - 1 do
+                   let d = mapped.(i) -. (value *. vector.(i)) in
+                   off := !off +. (d *. d)
+                 done;
+                 Float.sqrt !off <= 1e-12 *. largest)
+              pairs
+          in
+          if settled
+          then Array.map (fun (value, vector, _) -> value, vector) pairs
+          else (
+            Array.iteri (fun a column -> q.(a) <- column) image;
+            turn (count + 1)))
+      in
+      turn 0)
+  ;;
+
   let factor_model ~factors sigma =
     let m = Psd.to_matrix sigma in
     let n = Array.length m in
     if factors < 1 || factors > n
     then invalid "Estimate.factor_model: %d factors for %d assets" factors n;
-    let values, vectors = eigen m in
-    let order = Array.init n Fun.id in
-    Array.sort (fun i j -> Float.compare values.(j) values.(i)) order;
-    let kept = Array.sub order 0 factors in
+    let found = leading m factors in
     let loadings =
-      Array.init n (fun i -> Array.map (fun column -> vectors.(i).(column)) kept)
+      Array.init n (fun i -> Array.map (fun (_, vector) -> vector.(i)) found)
     in
-    let variances = Array.map (fun column -> Float.max 0.0 values.(column)) kept in
+    let variances = Array.map (fun (value, _) -> Float.max 0.0 value) found in
     { loadings
     ; (* Diagonal, and given as such: a factorization would drop a variance far
          below the largest. *)

@@ -395,6 +395,67 @@ let test_inputs () =
   rejected "a loading row per asset" (fun () -> Limit.neutral ~loadings:[| [| 1. |] |] z)
 ;;
 
+(* Numbers the size of real ones: daily returns of a few hundredths of a
+   percent, variances of 1e-4, and a cost of a tenth of a percent of what is
+   traded. With the rate applied inside the absolute value, the cost of each
+   trade is a variable a thousand times smaller than the trade, and both
+   solvers crawl: OSQP stopped within its tolerances at an answer worse by
+   half a percent. Each cost must do as well as the same cost written with
+   its rate outside. *)
+let test_costs_at_real_scale () =
+  let n = 30 in
+  let fl = float_of_int in
+  let mu = Array.init n (fun i -> 5e-4 *. Float.sin (fl (3 * i))) in
+  let sigma =
+    Cvx.Psd.of_factor
+      ~diag:(Array.init n (fun i -> 1e-4 *. (0.5 +. (fl i /. fl n))))
+      [| Array.init n (fun i -> 6e-3 *. (1. +. (0.5 *. Float.cos (fl i)))) |]
+  in
+  let start = Array.make n (1. /. fl n) in
+  let w = Cvx.var n in
+  let open Cvx in
+  let open Syntax in
+  let z = w - vec start in
+  let problem cost =
+    minimize
+      ((nonneg 10. * Risk.variance sigma w) + cost - Return.expected mu w)
+      ~subject_to:
+        [ Limit.budget w
+        ; Limit.leverage w 1.5
+        ; Limit.turnover z ~at_most:0.25
+        ; Limit.bounds ~lower:(Array.make n (-0.05)) ~upper:(Array.make n 0.15) w
+        ]
+  in
+  let rate = Array.make n 1e-3 in
+  let check ?(solvers = both) name ~library ~outside =
+    let best = Solution.objective (solved scs (problem outside)) in
+    List.iter
+      (fun (solver_name, solver) ->
+         let got = Solution.objective (solved solver (problem library)) in
+         Alcotest.(check bool)
+           (Printf.sprintf "%s, %s: %.9g against %.9g" name solver_name got best)
+           true
+           Stdlib.(Float.abs (got -. best) <= 1e-5 *. Float.abs best))
+      solvers
+  in
+  check "linear" ~library:(Cost.linear ~rate z) ~outside:(nonneg 1e-3 * norm1 z);
+  check "borrow" ~library:(Cost.borrow ~rate w) ~outside:(nonneg 1e-3 * sum (neg_part w));
+  check
+    "quadratic"
+    ~library:(Cost.quadratic ~rate z)
+    ~outside:(nonneg 1e-3 * sum_squares z);
+  check
+    ~solvers:conic
+    "market impact"
+    ~library:
+      (Cost.market_impact
+         ~coefficient:1e-3
+         ~sigma:(Array.make n 1.)
+         ~volume:(Array.make n 1.)
+         z)
+    ~outside:(nonneg 1e-3 * sum (power_abs z 1.5))
+;;
+
 let () =
   let case name f = Alcotest.test_case name `Quick f in
   Alcotest.run
@@ -404,6 +465,7 @@ let () =
         ; case "market impact" test_market_impact
         ; case "borrow" test_borrow
         ; case "costs are their formulas" (property costs_are_their_formulas)
+        ; case "costs at real scale" test_costs_at_real_scale
         ] )
     ; ( "limits"
       , [ case "decide the answer" test_limits

@@ -23,6 +23,35 @@
   Wolf, checked against scikit-learn.
 - `Limit.relative_drawdown`: a limit on the fall from the peak as a
   fraction of the peak.
+- Fixed a slow compile. A run on real returns found it (49 and 100 assets,
+  daily data, CVXPY as the reference). A measure about the mean of the
+  scenarios, or a path, compiled in time that grew with the square of the
+  number of scenarios: 20 to 40 seconds at 500 scenarios. A row built from
+  many rows now has one term for each column. The compile takes a tenth of
+  a second.
+- Fixed bad scaling in costs, from the same run. `Cost.linear`,
+  `Cost.borrow`, `Cost.quadratic` and `Cost.market_impact` applied the rate
+  inside the term. At a rate of a tenth of a percent, OSQP took half a
+  second and stopped half a percent from the best answer. The largest rate
+  is now outside the term. OSQP takes 5 ms and is correct to six digits.
+- SCS 3.3. The bindings use its settings and info structs, and refuse an
+  older library at load. SCS 3.3.2 converges on the real-data linear
+  programs, and 3.2.11 did not: least CVaR over 500 scenarios takes 80 to
+  180 ms at a tolerance of `1e-9`. `Scs.default_settings` uses the new
+  default `acceleration_interval` of 5.
+- `cvx-clarabel`: the Clarabel interior-point solver, for every cone. With
+  its default settings it agrees with the CVXPY answers to ten digits or
+  more on the real-data problems.
+- `scripts/install-solvers.sh` builds and installs SCS 3.3.2, OSQP 1.0.0
+  and Clarabel 0.11.1.
+- `Estimate.factor_model` computes only the factors you ask for when they
+  are few of many. Ten factors of 500 assets take 0.26 s. The full
+  decomposition took 6 s.
+- Faster compile of a path (`cumsum`): the time is linear in the length.
+  Ten years of days compile in less than a second. Before, it took half a
+  minute.
+- Faster estimators: the covariance and Ledoit-Wolf estimators are five to
+  ten times faster at 500 assets.
 - `Estimate.implied_returns` and `Estimate.black_litterman`: the returns
   the market portfolio implies, and those returns moved towards views.
   Checked against numpy and PyPortfolioOpt.
