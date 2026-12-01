@@ -25,6 +25,8 @@ type t =
   | Rel_entr
   | Power of float
   | Power_abs of float
+  | Power_pos of float
+  | Inv_power of float
   | Sum_squares_pos
   | Log_sum_exp
   | Sum_largest of int
@@ -52,6 +54,8 @@ let name = function
   | Rel_entr -> "rel_entr"
   | Power p -> Printf.sprintf "power %g" p
   | Power_abs p -> Printf.sprintf "power_abs %g" p
+  | Power_pos p -> Printf.sprintf "power_pos %g" p
+  | Inv_power p -> Printf.sprintf "inv_power %g" p
   | Sum_squares_pos -> "sum_squares_pos"
   | Log_sum_exp -> "log_sum_exp"
   | Sum_largest k -> Printf.sprintf "sum_largest %d" k
@@ -60,7 +64,7 @@ let name = function
 
 let elementwise = function
   | Abs | Pos | Neg_part | Sqrt | Exp | Log | Entr | Rel_entr | Power _
-  | Power_abs _ ->
+  | Power_abs _ | Power_pos _ | Inv_power _ ->
       true
   | Norm1 | Norm2 | Norm_inf | Max | Min | Sum_squares | Quad_form _
   | Quad_over_lin | Geo_mean | Sum_squares_pos | Log_sum_exp | Sum_largest _
@@ -175,6 +179,8 @@ let eval atom (args : float array list) : float array =
           else -.x *. Float.log x)
   | Power p -> each (fun x -> if x < 0.0 then Float.infinity else Float.pow x p)
   | Power_abs p -> each (fun x -> Float.pow (Float.abs x) p)
+  | Power_pos p -> each (fun x -> Float.pow (Float.max 0.0 x) p)
+  | Inv_power p -> each (fun x -> if x > 0.0 then Float.pow x (-.p) else Float.infinity)
   | Sum_squares_pos -> scalar (fun x -> sum_sq (Array.map (Float.max 0.0) x))
   | Log_sum_exp ->
       scalar (fun x ->
@@ -262,10 +268,11 @@ let positive_part b (x : Lin_expr.t) =
 (* Whether the atom is only defined on part of the space, so that its graph
    form restricts its argument and not just its value. *)
 let has_domain = function
-  | Quad_over_lin | Sqrt | Geo_mean | Log | Entr | Rel_entr | Power _ | Log_det _ ->
+  | Quad_over_lin | Sqrt | Geo_mean | Log | Entr | Rel_entr | Power _ | Inv_power _
+  | Log_det _ ->
       true
   | Abs | Pos | Neg_part | Norm1 | Norm2 | Norm_inf | Max | Min | Sum_squares
-  | Quad_form _ | Exp | Power_abs _ | Sum_squares_pos | Log_sum_exp
+  | Quad_form _ | Exp | Power_abs _ | Power_pos _ | Sum_squares_pos | Log_sum_exp
   | Sum_largest _ | Lambda_max _ ->
       false
 
@@ -368,6 +375,15 @@ let graph b atom (args : Lin_expr.t list) : Lin_expr.t =
           b.power (1.0 /. p) t one x;
           b.nonneg x)
   | Power_abs p -> elementwise (fun x t -> b.power (1.0 /. p) t one x)
+  | Inv_power p ->
+      (* x^-p <= t, x > 0  iff  x^(p/(1+p)) * t^(1/(1+p)) >= 1 *)
+      elementwise (fun x t -> b.power (p /. (1.0 +. p)) x t one)
+  | Power_pos p ->
+      (* u^p <= t for some u >= max(x, 0) *)
+      let u = positive_part b x in
+      let t = b.fresh d in
+      Array.iteri (fun i ui -> b.power (1.0 /. p) t.(i) one ui) u;
+      t
   | Sum_squares_pos -> scalar (fun t -> sum_squares_le b (positive_part b x) t)
   | Log_sum_exp ->
       (* sum_i exp(x_i - t) <= 1 *)

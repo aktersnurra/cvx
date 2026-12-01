@@ -112,6 +112,12 @@ let all =
     convex "power_abs" Nonmono
       ~source:(fun e -> Printf.sprintf "(power_abs %s 1.5)" e)
       (fun x -> power_abs (vec x) 1.5);
+    convex "inv_power" Decr ~domain:Positive
+      ~source:(fun e -> Printf.sprintf "(inv_power %s 0.5)" e)
+      (fun x -> inv_power (vec x) 0.5);
+    convex "power_pos" Incr
+      ~source:(fun e -> Printf.sprintf "(power_pos %s 3.)" e)
+      (fun x -> power_pos (vec x) 3.);
     convex "sum_squares_pos" Incr (fun x -> sum_squares_pos (vec x));
     convex "log_sum_exp" Incr (fun x -> log_sum_exp (vec x));
     convex "sum_largest" Incr

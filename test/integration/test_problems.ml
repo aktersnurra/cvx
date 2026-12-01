@@ -313,6 +313,18 @@ let test_power () =
   let sol = solve_with scs (minimize (power x 2.5 - (5.0 *. x))) in
   close "stationary point" (Float.pow 2.0 (2.0 /. 3.0)) (Solution.value sol x).(0)
 
+let test_inv_power () =
+  let open Cvx in
+  let open Syntax in
+  let x = var 1 in
+  (* x + x^-2 is least where 2 x^-3 = 1. *)
+  let sol = solve_with scs (minimize (x + inv_power x 2.)) in
+  close "stationary point" (Float.pow 2.0 (1.0 /. 3.0)) (Solution.value sol x).(0);
+  close "1 / x on x <= 4" 0.25 (scalar_optimum (minimize (inv_power x 1.) ~subject_to:[ x <=. 4. ]));
+  (* Of a concave argument: 1 / sqrt x. *)
+  close "of a concave argument" 0.5
+    (scalar_optimum (minimize (inv_power (sqrt x) 1.) ~subject_to:[ x <=. 4. ]))
+
 let test_sqrt_and_geo_mean () =
   let open Cvx in
   let open Syntax in
@@ -529,7 +541,14 @@ let test_infeasible_objective_domain () =
       (maximize (log x) ~subject_to:[ Constraint.named "negative" (x <=. -1.) ])
     |> ok |> solve |> infeasible_names "log"
   in
-  Alcotest.(check (list string)) "log" [ "the domain of the objective"; "negative" ] names
+  Alcotest.(check (list string)) "log" [ "the domain of the objective"; "negative" ] names;
+  let names =
+    compile ~solver:scs
+      (minimize (inv_power x 2.) ~subject_to:[ Constraint.named "negative" (x <=. -1.) ])
+    |> ok |> solve |> infeasible_names "inv_power"
+  in
+  Alcotest.(check (list string))
+    "inv_power" [ "the domain of the objective"; "negative" ] names
 
 (* Every atom with a domain keeps its argument inside it: forcing the
    argument out makes the problem infeasible, and the atom's constraint is
@@ -552,6 +571,7 @@ let test_atoms_enforce_their_domains () =
       [ "atom"; "negative" ]
   in
   check "power" (fun x -> power x 2. <=. 100.);
+  check "inv_power" (fun x -> inv_power x 2. <=. 100.);
   check "quad_over_lin" (fun x -> quad_over_lin one x <=. 100.);
   check "rel_entr, first" (fun x -> rel_entr x one <=. 100.);
   check "rel_entr, second" (fun x -> rel_entr one x <=. 100.);
@@ -603,6 +623,7 @@ let () =
           case "norm2" test_norm2;
           case "exp, log, entr" test_exponential;
           case "power" test_power;
+          case "inverse power" test_inv_power;
           case "sqrt, geo_mean" test_sqrt_and_geo_mean;
           case "quad_over_lin" test_quad_over_lin;
           case "utility maximization" test_utility;

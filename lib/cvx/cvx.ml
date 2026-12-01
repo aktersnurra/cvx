@@ -142,6 +142,16 @@ let power_abs e p =
     fail "power_abs: exponent %g, expected a finite number >= 1" p;
   atom (Power_abs p) e
 
+let inv_power e p =
+  if not (Float.is_finite p && p > 0.0) then
+    fail "inv_power: exponent %g, expected a finite number > 0" p;
+  atom (Inv_power p) e
+
+let power_pos e p =
+  if not (Float.is_finite p && p >= 1.0) then
+    fail "power_pos: exponent %g, expected a finite number >= 1" p;
+  atom (Power_pos p) e
+
 let rel_entr x y =
   let x, y = Expr.conform "rel_entr" x y in
   Expr.atom Rel_entr [ x; y ]
@@ -430,6 +440,25 @@ module Solution = struct
 
   let status t = t.raw.status
   let solver t = t.solver
+
+  let with_values t assignments =
+    let x = Array.copy t.raw.x in
+    List.iter
+      (fun ((e : Expr.t), values) ->
+        match e.node with
+        | Var v -> (
+            match List.find_opt (fun ((u : Expr.var), _) -> u.id = v.id) t.canon.vars with
+            | None ->
+                fail "Solution.with_values: variable %s is not part of the problem"
+                  (Expr.var_name v)
+            | Some (_, offset) ->
+                if Array.length values <> v.dim then
+                  fail "Solution.with_values: %d values for %s" (Array.length values)
+                    (Expr.describe e);
+                Array.blit values 0 x offset v.dim)
+        | _ -> fail "Solution.with_values: %s is not a variable" (Expr.describe e))
+      assignments;
+    { t with raw = { t.raw with x } }
 end
 
 (* A multiplier this far below the largest one is taken to be zero. *)

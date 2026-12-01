@@ -187,7 +187,7 @@ let report name =
 
 let () =
   let settings = Hegel.Settings.create ~test_cases:500 () in
-  Typecheck.init ~cmi_dir:Sys.argv.(2);
+  Typecheck.init ~cmi_dirs:[ Sys.argv.(2) ];
   (* Every class the generator asks for has an atom. *)
   List.iter
     (fun shape ->

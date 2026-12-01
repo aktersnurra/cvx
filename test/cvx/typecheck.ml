@@ -8,10 +8,11 @@ let type_structure scope source =
 
 let scope = ref None
 
-(* [cmi_dir] holds cvx.cmi. *)
-let init ~cmi_dir =
+(* [cmi_dirs] hold cvx.cmi and the interface of anything else the sources
+   use. *)
+let init ~cmi_dirs =
   ignore (Warnings.parse_options false "-a");
-  Clflags.include_dirs := [ cmi_dir ];
+  Clflags.include_dirs := cmi_dirs;
   Compmisc.init_path ();
   scope := Some (type_structure (Compmisc.initial_env ()) "open Cvx")
 

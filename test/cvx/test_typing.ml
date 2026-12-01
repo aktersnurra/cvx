@@ -104,7 +104,7 @@ let rejected =
   ]
 
 let () =
-  Typecheck.init ~cmi_dir:Sys.argv.(1);
+  Typecheck.init ~cmi_dirs:[ Sys.argv.(1) ];
   let accepts (name, body) =
     Alcotest.test_case name `Quick (fun () ->
         Alcotest.(check (option string)) body None (type_error body))

@@ -320,6 +320,8 @@ let test_dimension_errors () =
   Alcotest.(check bool) "negative nonneg" true (raises_invalid_argument (fun () -> nonneg (-1.)));
   Alcotest.(check bool) "nan nonneg" true (raises_invalid_argument (fun () -> nonneg Float.nan));
   Alcotest.(check bool) "power below 1" true (raises_invalid_argument (fun () -> power x 0.5));
+  Alcotest.(check bool) "inverse power of zero" true
+    (raises_invalid_argument (fun () -> inv_power x 0.));
   Alcotest.(check bool) "nan in vec" true (raises_invalid_argument (fun () -> vec [| Float.nan |]));
   Alcotest.(check bool) "variable in dot_param" true
     (raises_invalid_argument (fun () -> dot_param x x))
@@ -366,6 +368,28 @@ let test_values_at_the_edge () =
   Alcotest.(check (array (float 0.))) "1 log (1 / 0)" [| Float.infinity |]
     (evaluate (rel_entr (const 1.) zero))
 
+(* A solution with some variables given other values is still a solution of
+   the same compiled problem, for use as a warm start. *)
+let test_with_values () =
+  let open Syntax in
+  let x = var 2 and y = var 1 and stranger = var 1 in
+  let compiled = compile ~solver:fake (minimize (sum x + y) ~subject_to:[ x >=. 0. ]) |> ok in
+  let sol = solve compiled |> ok in
+  let moved = Solution.with_values sol [ (x, [| 7.; 8. |]) ] in
+  Alcotest.(check (array (float 0.))) "the new values" [| 7.; 8. |] (Solution.value moved x);
+  Alcotest.(check (array (float 0.))) "the rest is kept" (Solution.value sol y)
+    (Solution.value moved y);
+  Alcotest.(check (array (float 0.))) "the original is untouched" (Solution.value sol x)
+    (Solution.value (solve compiled |> ok) x);
+  Alcotest.(check bool) "accepted as a warm start" true
+    (Result.is_ok (solve ~warm_start:moved compiled));
+  Alcotest.(check bool) "wrong length" true
+    (raises_invalid_argument (fun () -> Solution.with_values sol [ (x, [| 1. |]) ]));
+  Alcotest.(check bool) "not a variable" true
+    (raises_invalid_argument (fun () -> Solution.with_values sol [ (sum x, [| 1. |]) ]));
+  Alcotest.(check bool) "a variable of another problem" true
+    (raises_invalid_argument (fun () -> Solution.with_values sol [ (stranger, [| 1. |]) ]))
+
 let test_duals_and_values () =
   let open Syntax in
   let x = var 2 and stranger = var 1 in
@@ -405,5 +429,6 @@ let () =
           case "warm start from another problem" test_warm_start_from_another_problem;
           case "values at the edge of a domain" test_values_at_the_edge;
           case "duals and values" test_duals_and_values;
+          case "a solution with other values" test_with_values;
         ] );
     ]

@@ -177,6 +177,20 @@ val power_abs : (yes, yes) t -> float -> (_, no) t
 
     @raise Invalid_argument if [p < 1] or [p] is not finite. *)
 
+val inv_power : (_, yes) t -> float -> (_, no) t
+(** [inv_power x p] is [x^(-p)] elementwise for [p > 0], on [x > 0].
+    Decreasing, so it accepts a concave argument. [inv_power x 1.] is
+    [1 / x].
+
+    @raise Invalid_argument if [p] is not positive and finite. *)
+
+val power_pos : (yes, _) t -> float -> (_, no) t
+(** [power_pos x p] is [max(x, 0)^p] elementwise for [p ≥ 1]. Nondecreasing,
+    so it accepts a convex argument: a power of a convex expression that is
+    not negative is written with it.
+
+    @raise Invalid_argument if [p < 1] or [p] is not finite. *)
+
 val sum_squares_pos : (yes, _) t -> (_, no) t
 (** [Σ max(xᵢ, 0)²]. In the objective it stays a quadratic program. *)
 
@@ -377,6 +391,16 @@ module Solution : sig
 
   val status : t -> Solver.status
   val solver : t -> string
+
+  val with_values : t -> ((yes, yes) expr * float array) list -> t
+  (** The solution with the given variables at the given values and
+      everything else as it was: a starting point for {!solve}'s
+      [?warm_start] that is better than the last solution when it is known
+      how the next one will differ, such as a plan moved one period on.
+
+      @raise Invalid_argument
+        if an expression is not a variable of the problem, or the number of
+        values is not its dimension. *)
 end
 
 val solve :
