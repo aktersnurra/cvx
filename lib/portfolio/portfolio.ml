@@ -91,6 +91,28 @@ module Risk = struct
       (nonneg (1.0 /. float_of_int periods))
       (sum_squares (sub (mul (mat r) w) (vec benchmark)))
 
+  (* The Huber function of x is the least of v² + 2M |x - v| over v. *)
+  let huber_tracking_error r ~benchmark ~threshold w =
+    let periods = Array.length r in
+    if Array.length benchmark <> periods then
+      invalid "Risk.huber_tracking_error: %d benchmark returns for %d periods"
+        (Array.length benchmark) periods;
+    if not (Float.is_finite threshold && threshold > 0.0) then
+      invalid "Risk.huber_tracking_error: threshold %g" threshold;
+    let within = var ~name:"within the threshold" periods in
+    let miss = sub (mul (mat r) w) (vec benchmark) in
+    scale_nonneg
+      (nonneg (1.0 /. float_of_int periods))
+      (add (sum_squares within)
+         (scale_nonneg (nonneg (2.0 *. threshold)) (norm1 (sub miss within))))
+
+  let worst_case_volatility r ~radius w =
+    if not (Float.is_finite radius && radius >= 0.0) then
+      invalid "Risk.worst_case_volatility: radius %g" radius;
+    scale_nonneg
+      (nonneg (1.0 /. Float.sqrt (float_of_int (Array.length r))))
+      (add (norm2 (mul (mat r) w)) (scale_nonneg (nonneg radius) (norm2 w)))
+
   let worst_case_variance sigmas w =
     if sigmas = [] then
       invalid "Risk.worst_case_variance: no covariance matrices";
@@ -139,6 +161,95 @@ module Risk = struct
       (scale_nonneg (nonneg tail) (sum (pos (sub losses threshold))))
 
   type constrained = { value : (yes, no) t; subject_to : Constraint.t }
+
+  (* The largest wᵀSw over positive semidefinite S between the limits is the
+     least of tr (U hi) - tr (L lo) over hi, lo >= 0 with hi - lo - wwᵀ
+     positive semidefinite: the multipliers of the two limits. *)
+  let worst_case_variance_box ~lower ~upper w =
+    let n = dim w in
+    let check name m =
+      if
+        Array.length m <> n || Array.exists (fun row -> Array.length row <> n) m
+      then
+        invalid "Risk.worst_case_variance_box: the %s limit is not %d by %d"
+          name n n;
+      Array.iteri
+        (fun i row ->
+          Array.iteri
+            (fun j v ->
+              if not (Float.is_finite v && v = m.(j).(i)) then
+                invalid
+                  "Risk.worst_case_variance_box: the %s limit is not symmetric \
+                   and finite at (%d, %d)"
+                  name i j)
+            row)
+        m
+    in
+    check "lower" lower;
+    check "upper" upper;
+    Array.iteri
+      (fun i row ->
+        Array.iteri
+          (fun j l ->
+            if l > upper.(i).(j) then
+              invalid
+                "Risk.worst_case_variance_box: the lower limit is above the \
+                 upper at (%d, %d)"
+                i j)
+          row)
+      lower;
+    let hi = Sym.var ~name:"upper multiplier" n
+    and lo = Sym.var ~name:"lower multiplier" n in
+    let gap = Sym.sub hi lo in
+    let block =
+      Sym.init (n + 1) (fun i j ->
+          if i < n then Sym.get gap i j
+          else if j < n then index w j
+          else const 1.0)
+    in
+    {
+      value = affine (sub (Sym.dot upper hi) (Sym.dot lower lo));
+      subject_to =
+        Constraint.all
+          (List.map
+             (Constraint.named "worst-case variance")
+             [
+               Sym.psd block;
+               ge (Sym.entries hi) (const 0.0);
+               ge (Sym.entries lo) (const 0.0);
+             ]);
+    }
+
+  module Covariance = struct
+    type t = (yes, yes) Cvx.t array
+
+    let create ?(name = "covariance") assets =
+      if assets < 1 then invalid "Risk.Covariance.create: %d assets" assets;
+      Array.init assets (fun i ->
+          param (Printf.sprintf "%s root %d" name i) assets)
+
+    let variance rows w =
+      sum_squares
+        (concat (Array.to_list (Array.map (fun row -> dot_param row w) rows)))
+
+    (* The rows of F with FᵀF = sigma, as many as there are assets. A matrix
+       given by more rows than that is factorized again. *)
+    let bind rows sigma =
+      let n = Array.length rows in
+      if Psd.dim sigma <> n then
+        invalid "Risk.Covariance.bind: a covariance of %d assets for %d"
+          (Psd.dim sigma) n;
+      let factor =
+        let given = Psd.factor sigma in
+        if Array.length given <= n then given
+        else Psd.factor (Psd.of_matrix (Psd.to_matrix sigma))
+      in
+      List.init n (fun i ->
+          let values = Array.make n 0.0 in
+          if i < Array.length factor then
+            List.iter (fun (j, v) -> values.(j) <- v) factor.(i);
+          Cvx.bind rows.(i) values)
+  end
 
   (* How far each point of the path is below a ceiling that starts at the
      path and never falls. The ceiling is the running maximum when it is
@@ -406,17 +517,17 @@ module Formulation = struct
   (* With y = w / (excess return of w), the ratio is largest where yᵀΣy is
      smallest subject to (mu - r)ᵀy = 1. The scale sum y stands in for 1 in
      every limit, which is why only limits that scale with w are taken. *)
-  let max_sharpe ?(risk_free = 0.0) ?(limits = []) ~mu sigma =
+  let ratio name ~benchmark ~risk_free ~limits ~mu sigma =
     let n = Psd.dim sigma in
     if Array.length mu <> n then
-      invalid "Formulation.max_sharpe: %d expected returns for %d assets"
+      invalid "Formulation.%s: %d expected returns for %d assets" name
         (Array.length mu) n;
     let y = var ~name:"scaled weights" n in
     let total = sum y in
     let scaled bound = mul (mat (Array.map (fun b -> [| b |]) bound)) total in
     let times bound =
       if Array.length bound <> n then
-        invalid "Formulation.max_sharpe: a limit of %d entries for %d assets"
+        invalid "Formulation.%s: %d entries for %d assets" name
           (Array.length bound) n;
       scaled bound
     in
@@ -428,12 +539,11 @@ module Formulation = struct
       | Return_at_least floor ->
           Constraint.named "return" (ge (dot mu y) (scale floor total))
       | Exposure { loadings; lower; upper } ->
-          let exposure = exposures_of "Formulation.max_sharpe" loadings y in
+          let exposure = exposures_of ("Formulation." ^ name) loadings y in
           let factors = dim exposure in
           if Array.length lower <> factors || Array.length upper <> factors then
             invalid
-              "Formulation.max_sharpe: %d lower and %d upper limits for %d \
-               factors"
+              "Formulation.%s: %d lower and %d upper limits for %d factors" name
               (Array.length lower) (Array.length upper) factors;
           Constraint.all
             [
@@ -441,16 +551,27 @@ module Formulation = struct
               Constraint.named "upper exposure" (le exposure (scaled upper));
             ]
     in
+    (* What is held beyond the benchmark, on the same scale. *)
+    let active = match benchmark with None -> y | Some b -> sub y (times b) in
     {
       problem =
-        minimize (quad_form y sigma)
+        minimize (quad_form active sigma)
           ~subject_to:
             (Constraint.named "excess return"
-               (eq (dot (Array.map (fun m -> m -. risk_free) mu) y) (const 1.0))
+               (eq
+                  (dot (Array.map (fun m -> m -. risk_free) mu) active)
+                  (const 1.0))
             :: Constraint.named "scale" (ge total (const 0.0))
             :: List.map limit limits);
-      weights = (fun sol -> normalized "max_sharpe" sol y);
+      weights = (fun sol -> normalized name sol y);
     }
+
+  let max_sharpe ?(risk_free = 0.0) ?(limits = []) ~mu sigma =
+    ratio "max_sharpe" ~benchmark:None ~risk_free ~limits ~mu sigma
+
+  let max_information_ratio ?(limits = []) ~mu ~benchmark sigma =
+    ratio "max_information_ratio" ~benchmark:(Some benchmark) ~risk_free:0.0
+      ~limits ~mu sigma
 
   (* Spinu's form: at the minimum of xᵀΣx / 2 - sum b_i log x_i,
      x_i (Σx)_i = b_i for every asset. *)
@@ -489,7 +610,7 @@ module Multi_period = struct
     plan : (yes, yes) Cvx.t array;
   }
 
-  let create ~assets ~horizon ?penalty ?limits () =
+  let create ~assets ~horizon ?penalty ?costs ?limits () =
     if assets < 1 || horizon < 1 then
       invalid "Multi_period.create: %d assets over %d periods" assets horizon;
     let holdings = param "holdings" assets in
@@ -508,7 +629,15 @@ module Multi_period = struct
           sub forecast (penalty ~period:t ~weights:plan.(t) ~trades:(trades t))
     in
     let limited t =
-      Constraint.named "budget" (eq (sum plan.(t)) (const 1.0))
+      Constraint.named "budget"
+        (match costs with
+        | None -> eq (sum plan.(t)) (const 1.0)
+        | Some costs ->
+            le
+              (add
+                 (affine (sum (trades t)))
+                 (costs ~period:t ~weights:plan.(t) ~trades:(trades t)))
+              (const 0.0))
       ::
       (match limits with
       | None -> []

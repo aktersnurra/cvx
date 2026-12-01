@@ -137,6 +137,83 @@ let test_max_sharpe_unattained () =
         | exception Invalid_argument _ -> true))
     both
 
+(* The ratio of the return above a benchmark to the volatility of the
+   difference. Any step from the benchmark in the best direction has the
+   same ratio, so the ratio is checked and not the weights: against every
+   long-only portfolio on a grid of fiftieths. *)
+let information_ratio mu3 m b w =
+  let d = Array.mapi (fun i wi -> wi -. b.(i)) w in
+  let gain = ref 0. and variance = ref 0. in
+  Array.iteri
+    (fun i di ->
+      gain := !gain +. (mu3.(i) *. di);
+      Array.iteri
+        (fun j dj -> variance := !variance +. (di *. m.(i).(j) *. dj))
+        d)
+    d;
+  !gain /. Float.sqrt !variance
+
+let test_max_information_ratio () =
+  let mu3 = [| 0.05; 0.08; 0.12 |] in
+  let m =
+    [| [| 0.01; 0.002; 0. |]; [| 0.002; 0.04; 0.01 |]; [| 0.; 0.01; 0.09 |] |]
+  in
+  let best_on_grid b =
+    let best = ref Float.neg_infinity in
+    for i = 0 to 50 do
+      for j = 0 to 50 - i do
+        let w =
+          [|
+            float_of_int i /. 50.;
+            float_of_int j /. 50.;
+            float_of_int (50 - i - j) /. 50.;
+          |]
+        in
+        if w <> b then best := Float.max !best (information_ratio mu3 m b w)
+      done
+    done;
+    !best
+  in
+  List.iter
+    (fun (case, b) ->
+      let f =
+        Formulation.max_information_ratio ~limits:[ Long_only ] ~mu:mu3
+          ~benchmark:b (Cvx.psd m)
+      in
+      List.iter
+        (fun (name, solver) ->
+          let name = name ^ ", " ^ case in
+          let w = weights solver f in
+          close (name ^ ": fully invested") 1. (Array.fold_left ( +. ) 0. w);
+          Alcotest.(check bool)
+            (name ^ ": long only") true
+            (Array.for_all (fun v -> v >= -1e-6) w);
+          let ratio = information_ratio mu3 m b w and grid = best_on_grid b in
+          Alcotest.(check bool)
+            (Printf.sprintf "%s: ratio %g against %g on the grid" name ratio
+               grid)
+            true
+            (ratio >= grid -. 1e-6 && ratio <= (1.02 *. grid) +. 1e-6))
+        both)
+    [
+      (* Inside the simplex every direction is open; on its edge the best
+         one may not be. *)
+      ("benchmark inside", [| 0.4; 0.4; 0.2 |]);
+      ("benchmark on the edge", [| 0.; 0.5; 0.5 |]);
+      ("benchmark at a corner", [| 1.; 0.; 0. |]);
+    ]
+
+(* A benchmark that holds only the asset with the highest return cannot be
+   beaten without going short. *)
+let test_information_ratio_without_excess () =
+  let f =
+    Formulation.max_information_ratio ~limits:[ Long_only ] ~mu
+      ~benchmark:[| 0.; 1. |] sigma
+  in
+  match Cvx.compile ~solver:scs f.problem |> ok |> Cvx.solve with
+  | Error (Infeasible _) -> ()
+  | _ -> Alcotest.fail "expected Infeasible"
+
 let risk_contributions m w =
   Array.mapi
     (fun i wi ->
@@ -285,6 +362,38 @@ let test_tracking_scenarios () =
        (Risk.empirical_tracking_error returns ~benchmark:[| 0.; 0.; 0. |]
           (vec [| 1.; 0. |])))
 
+(* A miss counts squared up to the threshold M, and M (2 |miss| - M) beyond
+   it. One asset that returns 1 each period against a benchmark of
+   (1, 1, 10): squared, the best holding is the mean, 4. With M = 1 the
+   outlier pulls with a constant force and 2 (1 - w)^2 + 2 (10 - w) - 1 is
+   least at w = 1.5, where it is 16.5. *)
+let test_huber_tracking () =
+  let open Cvx in
+  let returns = [| [| 1. |]; [| 1. |]; [| 1. |] |] in
+  let benchmark = [| 1.; 1.; 10. |] in
+  let w = var 1 in
+  let least threshold =
+    List.map
+      (fun (name, solver) ->
+        let sol =
+          solved solver
+            (minimize
+               (Risk.huber_tracking_error returns ~benchmark ~threshold w))
+        in
+        (name, (Solution.value sol w).(0), Solution.objective sol))
+      both
+  in
+  List.iter
+    (fun (name, holding, error) ->
+      close (name ^ ", holding") 1.5 holding;
+      close (name ^ ", error") 5.5 error)
+    (least 1.);
+  List.iter
+    (fun (name, holding, error) ->
+      close (name ^ ", holding with no miss beyond the threshold") 4. holding;
+      close (name ^ ", then the squared error") 18. error)
+    (least 10.)
+
 let raises f =
   match f () with _ -> false | exception Invalid_argument _ -> true
 
@@ -320,6 +429,14 @@ let test_inputs () =
       Formulation.max_sharpe ~limits:[ Upper [| 1. |] ] ~mu sigma);
   rejected "negative radius" (fun () ->
       Return.worst_case_expected mu ~radius:(-1.) ~shape:sigma (Cvx.var 2));
+  rejected "a benchmark weight per asset" (fun () ->
+      Formulation.max_information_ratio ~mu ~benchmark:[| 1. |] sigma);
+  rejected "a Huber threshold of zero" (fun () ->
+      Risk.huber_tracking_error [| mu; mu |] ~benchmark:mu ~threshold:0.
+        (Cvx.var 2));
+  rejected "a Huber benchmark return per period" (fun () ->
+      Risk.huber_tracking_error [| mu; mu |] ~benchmark:[| 0. |] ~threshold:1.
+        (Cvx.var 2));
   rejected "a benchmark return per period" (fun () ->
       Risk.empirical_tracking_error [| mu; mu |] ~benchmark:[| 0. |] (Cvx.var 2))
 
@@ -335,6 +452,9 @@ let () =
           case "closed forms" test_max_sharpe;
           case "no excess return" test_max_sharpe_without_excess;
           case "no best ratio" test_max_sharpe_unattained;
+          case "information ratio" test_max_information_ratio;
+          case "no return above the benchmark"
+            test_information_ratio_without_excess;
         ] );
       ( "risk parity",
         [
@@ -346,6 +466,7 @@ let () =
           case "log growth" test_log_growth;
           case "worst-case expected return" test_worst_case_expected;
           case "tracking on scenarios" test_tracking_scenarios;
+          case "Huber tracking" test_huber_tracking;
         ] );
       ("inputs", [ case "rejected" test_inputs ]);
     ]

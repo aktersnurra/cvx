@@ -46,6 +46,16 @@ let accepted =
     ( "worst-case variance",
       "minimize (Risk.worst_case_variance [ sigma; sigma ] w)" );
     ("tracking error", "minimize (Risk.tracking_error sigma ~benchmark:mu w)");
+    ( "worst-case volatility",
+      "minimize (Risk.worst_case_volatility [| mu; mu |] ~radius:0.1 w)" );
+    ( "worst case in a box",
+      "let m = [| mu; mu |] in let r = Risk.worst_case_variance_box ~lower:m \
+       ~upper:m w in minimize r.value ~subject_to:[ r.subject_to ]" );
+    ( "a covariance parameter",
+      "minimize (Risk.Covariance.variance (Risk.Covariance.create 2) w)" );
+    ( "Huber tracking",
+      "minimize (Risk.huber_tracking_error [| mu; mu |] ~benchmark:mu \
+       ~threshold:0.1 w)" );
     ( "a penalty on exposure",
       "minimize (sum_squares (exposures ~loadings:[| mu; mu |] w))" );
     ( "a limit on every fall",
@@ -113,6 +123,14 @@ let rejected =
     ("minimize growth", "minimize (Return.log_growth [| mu; mu |] w)");
     ( "minimize the worst-case return",
       "minimize (Return.worst_case_expected mu ~radius:0.1 ~shape:sigma w)" );
+    ( "maximize a worst-case volatility",
+      "maximize (Risk.worst_case_volatility [| mu; mu |] ~radius:0.1 w)" );
+    ( "maximize a worst case in a box",
+      "let m = [| mu; mu |] in maximize (Risk.worst_case_variance_box ~lower:m \
+       ~upper:m w).value" );
+    ( "maximize a Huber tracking error",
+      "maximize (Risk.huber_tracking_error [| mu; mu |] ~benchmark:mu \
+       ~threshold:0.1 w)" );
     ( "maximize a tracking error",
       "maximize (Risk.empirical_tracking_error [| mu; mu |] ~benchmark:mu w)" );
     ( "a concave multi-period penalty",

@@ -22,6 +22,13 @@
 - Added after the check: `Risk.drawdowns` (the falls period by period),
   `Portfolio.exposures` (factor exposures as an expression), and the limits
   `Return_at_least` and `Exposure` for `Formulation.max_sharpe`.
+- `Risk.worst_case_variance_box` (a covariance known entry by entry to
+  within limits) and `Risk.worst_case_volatility` (scenarios known to within
+  a distance).
+- `Risk.huber_tracking_error`, `Risk.Covariance` (a covariance matrix as a
+  parameter), `Formulation.max_information_ratio`, and
+  `Multi_period.create ?costs` for costs paid out of the portfolio.
+- `.ocamlformat` added and the repo formatted.
 - `Cvx.inv_power x p`, `x^(-p)` on `x > 0`: convex and decreasing, for
   utilities with a negative power.
 - `examples/portfolio.ml`: a frontier, a least-CVaR portfolio and a run of

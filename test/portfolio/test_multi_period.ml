@@ -272,6 +272,44 @@ let test_trade_direction () =
         (Multi_period.first_trade m sol))
     both
 
+(* Costs paid out of the portfolio: what is bought and what it costs to
+   trade come out of what is sold, so the weights sum to less than one after
+   a trade. A risky asset that costs 0.01 per unit traded, and cash that
+   costs nothing. Buying x takes 1.01 x of cash, so all the cash buys
+   1 / 1.01. Selling it again the period after returns 0.99 of it. *)
+let test_costs_paid_from_the_portfolio () =
+  let costs ~period:_ ~weights:_ ~trades =
+    Cost.linear ~rate:[| 0.01; 0. |] trades
+  in
+  let limits ~period:_ ~weights ~trades:_ = [ Limit.long_only weights ] in
+  let cash = [| 0.; 1. |] in
+  let bought = 1. /. 1.01 in
+  List.iter
+    (fun (name, solver) ->
+      let one = Multi_period.create ~assets:2 ~horizon:1 ~costs ~limits () in
+      let sol =
+        solved solver one ~holdings:cash ~forecasts:[| [| 0.1; 0. |] |]
+      in
+      close_plan (name ^ ", bought")
+        [| [| bought; 0. |] |]
+        (Multi_period.plan one sol);
+      let two = Multi_period.create ~assets:2 ~horizon:2 ~costs ~limits () in
+      let sol =
+        solved solver two ~holdings:cash
+          ~forecasts:[| [| 0.1; 0. |]; [| 0.; 0.1 |] |]
+      in
+      close_plan
+        (name ^ ", bought and sold")
+        [| [| bought; 0. |]; [| 0.; 0.99 *. bought |] |]
+        (Multi_period.plan two sol))
+    both;
+  (* Nothing worth buying: nothing is traded, and nothing is paid. Cash
+     earns a little, or giving it away would cost nothing: the budget is an
+     inequality. *)
+  let one = Multi_period.create ~assets:2 ~horizon:1 ~costs ~limits () in
+  let sol = solved scs one ~holdings:cash ~forecasts:[| [| -0.1; 0.01 |] |] in
+  close_plan "nothing bought" [| cash |] (Multi_period.plan one sol)
+
 let raises f =
   match f () with _ -> false | exception Invalid_argument _ -> true
 
@@ -301,6 +339,8 @@ let () =
           case "shifted plan" test_shifted;
           case "limits and a target" test_limits;
           case "trade direction" test_trade_direction;
+          case "costs paid from the portfolio"
+            test_costs_paid_from_the_portfolio;
         ] );
       ("inputs", [ case "rejected" test_inputs ]);
     ]

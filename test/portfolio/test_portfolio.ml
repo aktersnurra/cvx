@@ -403,6 +403,42 @@ let test_covariance_by_parameter () =
         (weights [ [| 1.; 0. |]; [| 0.; Float.sqrt 2. |] ]))
     both
 
+(* The same through Risk.Covariance: one compiled problem, a covariance
+   matrix per solve. *)
+let test_covariance_parameter () =
+  let open Cvx in
+  let w = var 2 in
+  let covariance = Risk.Covariance.create 2 in
+  let problem =
+    minimize
+      (Risk.Covariance.variance covariance w)
+      ~subject_to:[ Limit.budget w ]
+  in
+  List.iter
+    (fun (name, solver) ->
+      let compiled = compile ~solver problem |> ok in
+      let weights sigma =
+        let sol =
+          solve compiled ~params:(Risk.Covariance.bind covariance sigma) |> ok
+        in
+        Solution.value sol w
+      in
+      close_arr (name ^ ", first") [| 0.25; 0.75 |] (weights sigma);
+      close_arr (name ^ ", diagonal")
+        [| 2. /. 3.; 1. /. 3. |]
+        (weights (psd [| [| 1.; 0. |]; [| 0.; 2. |] |]));
+      (* A factor model has more rows in its square root than assets:
+         11' + I = [2 1; 1 2]. *)
+      close_arr (name ^ ", factor model") [| 0.5; 0.5 |]
+        (weights (Psd.of_factor ~diag:[| 1.; 1. |] [| [| 1.; 1. |] |]));
+      close_arr (name ^ ", the first again") [| 0.25; 0.75 |] (weights sigma))
+    both;
+  Alcotest.(check bool)
+    "a covariance of another size" true
+    (match Risk.Covariance.bind covariance (psd [| [| 1. |] |]) with
+    | _ -> false
+    | exception Invalid_argument _ -> true)
+
 let () =
   let case name f = Alcotest.test_case name `Quick f in
   Alcotest.run "Portfolio"
@@ -415,6 +451,7 @@ let () =
           case "volatility" test_volatility;
           case "covariance by parameter" test_covariance_by_parameter;
           case "exposures" test_exposures;
+          case "covariance parameter" test_covariance_parameter;
         ] );
       ( "risk",
         [

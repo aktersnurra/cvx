@@ -7,7 +7,8 @@
   test_trading
   test_paths
   test_formulations
-  test_multi_period)
+  test_multi_period
+  test_robust)
  (package cvx-portfolio)
  (modules
   test_portfolio
@@ -15,7 +16,8 @@
   test_trading
   test_paths
   test_formulations
-  test_multi_period)
+  test_multi_period
+  test_robust)
  (libraries
   cvx
   cvx-portfolio

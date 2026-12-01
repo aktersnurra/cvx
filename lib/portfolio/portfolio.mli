@@ -90,6 +90,28 @@ module Risk : sig
 
       @raise Invalid_argument if the lengths disagree. *)
 
+  val huber_tracking_error :
+    float array array ->
+    benchmark:float array ->
+    threshold:float ->
+    (yes, yes) t ->
+    (_, no) t
+  (** As {!empirical_tracking_error}, but a miss larger than the threshold [M]
+      counts as [M (2 |miss| - M)] instead of its square, so that a few large
+      misses do not decide the answer.
+
+      @raise Invalid_argument
+        if the lengths disagree or the threshold is not positive. *)
+
+  val worst_case_volatility :
+    float array array -> radius:float -> (yes, yes) t -> (_, no) t
+  (** The largest root mean square of the scenario returns [R w] over scenario
+      matrices [R] within [radius] of [r], the distance being the root of the
+      sum of squared differences: [(‖r w‖₂ + radius ‖w‖₂) / sqrt T]. Needs a
+      solver with the second-order cone.
+
+      @raise Invalid_argument if [radius] is negative or not finite. *)
+
   val worst_case_variance : Psd.t list -> (yes, yes) t -> (_, no) t
   (** The largest of the variances under several covariance matrices.
 
@@ -143,7 +165,45 @@ module Risk : sig
       make it small, and an upper bound on it elsewhere; each call makes new
       variables. *)
 
+  (** A covariance matrix that is a parameter, so that a compiled problem can be
+      solved again with another risk model. *)
+  module Covariance : sig
+    type t
+
+    val create : ?name:string -> int -> t
+    (** A covariance matrix of the given number of assets, to be given its value
+        at each solve. [name] tells two of them apart in one problem.
+
+        @raise Invalid_argument if the number is less than 1. *)
+
+    val variance : t -> (yes, yes) Cvx.t -> (_, no) Cvx.t
+    (** [wᵀΣw], as {!Risk.variance}. *)
+
+    val bind : t -> Psd.t -> Param.binding list
+    (** The matrix for one solve.
+
+        @raise Invalid_argument if it is of another size. *)
+  end
+
   type constrained = { value : (yes, no) t; subject_to : Constraint.t }
+
+  val worst_case_variance_box :
+    lower:float array array ->
+    upper:float array array ->
+    (yes, yes) t ->
+    constrained
+  (** The largest variance [wᵀΣw] over the covariance matrices [Σ] that lie
+      entry by entry between [lower] and [upper]. Only positive semidefinite
+      matrices count, so the limits themselves need not be. Needs a solver with
+      the semidefinite cone. The constraint is named ["worst-case variance"].
+
+      For a covariance known to within a distance [d] in the sum of squared
+      entries, no such measure is needed: the worst case is the variance under
+      the matrix with [d] added to its diagonal.
+
+      @raise Invalid_argument
+        if a limit is not symmetric or not of the size of [w], or [lower]
+        exceeds [upper] somewhere. *)
 
   val drawdowns : (yes, yes) t -> constrained
   (** The fall of a path from its running maximum, period by period, for a path
@@ -330,6 +390,19 @@ module Formulation : sig
 
       @raise Invalid_argument if the dimensions disagree. *)
 
+  val max_information_ratio :
+    ?limits:limit list -> mu:float array -> benchmark:float array -> Psd.t -> t
+  (** The fully invested portfolio with the largest ratio of expected return
+      above the benchmark portfolio's to the volatility of the difference from
+      it. The limits are on the portfolio, not on the difference.
+
+      Every step from the benchmark in the best direction has the same ratio, so
+      the weights are one of many with that ratio: which one is up to the
+      solver, within the limits. [weights] raises as for {!max_sharpe} when the
+      solution cannot be scaled.
+
+      @raise Invalid_argument if the dimensions disagree. *)
+
   val risk_parity : ?budgets:float array -> Psd.t -> t
   (** The long-only, fully invested portfolio in which the assets contribute to
       the variance in proportion to [budgets]: with budgets that sum to one,
@@ -358,6 +431,11 @@ module Multi_period : sig
       weights:(yes, yes) Cvx.t ->
       trades:(yes, yes) Cvx.t ->
       (yes, no) Cvx.t) ->
+    ?costs:
+      (period:int ->
+      weights:(yes, yes) Cvx.t ->
+      trades:(yes, yes) Cvx.t ->
+      (yes, no) Cvx.t) ->
     ?limits:
       (period:int ->
       weights:(yes, yes) Cvx.t ->
@@ -374,6 +452,15 @@ module Multi_period : sig
       from the current holdings in period 0. [penalty] is where risk, trading
       costs and holding costs go, each already multiplied by its weight. A
       target for the end of the horizon is a limit on the last period.
+
+      With [costs], the costs are paid out of the portfolio instead, which is
+      Boyd's self-financing condition: the budget of each period becomes
+      [1ᵀz + costs ≤ 0] for its trades [z], so what is bought and what the
+      trading costs come out of what is sold, and the weights sum to less than
+      one afterwards. Weights stay fractions of the value before the first
+      trade. A cost given here should not also be in [penalty]. The budget is an
+      inequality, so value can be given away; it holds with equality whenever
+      holding more is worth something.
 
       @raise Invalid_argument if [assets] or [horizon] is less than 1. *)
 
