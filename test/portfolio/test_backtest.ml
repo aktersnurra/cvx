@@ -86,7 +86,7 @@ let test_no_looking_ahead () =
     (List.rev !seen)
 ;;
 
-(* Twice short an asset that doubles: everything is lost, and the run ends
+(* Short the whole value of an asset that doubles: everything is lost, and the run ends
    there. *)
 let test_ruin () =
   let short ~history:_ ~holdings:_ = [| -1.; 2. |] in
@@ -95,7 +95,13 @@ let test_ruin () =
   in
   Alcotest.(check int) "stops" 1 (Array.length steps);
   close "nothing left" 0. steps.(0).value;
-  close "all of it" 1. (Backtest.summary steps).max_drawdown
+  close "all of it" 1. (Backtest.summary steps).max_drawdown;
+  (* More than everything cannot be lost: three times short, the weights
+     alone would give a return of -3. *)
+  let shorter ~history:_ ~holdings:_ = [| -3.; 4. |] in
+  let steps = Backtest.run ~initial:[| 0.; 1. |] ~policy:shorter [| [| 1.; 0. |] |] in
+  close "the return is the loss of everything" (-1.) steps.(0).return;
+  close "and nothing is left" 0. steps.(0).value
 ;;
 
 (* Left alone, each asset compounds on its own. *)
@@ -158,6 +164,11 @@ let test_inputs () =
     Backtest.run
       ~initial:[| 0.5; 0.5 |]
       ~policy:(fun ~history:_ ~holdings:_ -> [| Float.nan; 1. |])
+      returns);
+  rejected "initial weights that are no numbers" (fun () ->
+    Backtest.run
+      ~initial:[| Float.nan; 0.5 |]
+      ~policy:(fun ~history:_ ~holdings:_ -> [| 0.5; 0.5 |])
       returns);
   rejected "a negative cost" (fun () ->
     Backtest.run ~cost:(fun _ -> -0.1) ~initial:[| 0.5; 0.5 |] ~policy:hold returns);

@@ -325,7 +325,10 @@ module Cost : sig
   val borrow : rate:float array -> (yes, yes) t -> (_, no) t
 
   (** [‖z‖₁ / 2]: the share of the portfolio that changes hands. This is Boyd's
-      definition; a limit written on [‖z‖₁] itself is twice as large. *)
+      definition; a limit written on [‖z‖₁] itself is twice as large. Boyd
+      leaves the cash trade out: if [z] has an entry for cash, buying 10% of an
+      asset with cash counts as 10% here and 5% there. Pass the trades without
+      it ({!Cvx.slice}) for his number. *)
   val turnover : (yes, yes) t -> (_, no) t
 end
 
@@ -378,8 +381,25 @@ module Limit : sig
   val turnover : (yes, yes) t -> at_most:float -> Constraint.t
 
   (** [|zᵢ| ≤ at_most · volumeᵢ]: no trade is more than a share of the asset's
-      traded volume. Named ["participation"]. *)
+      traded volume, with [volume] as a multiple of the portfolio's value, as
+      in {!Cost.market_impact}. Named ["participation"]. *)
   val participation : (yes, yes) t -> volume:float array -> at_most:float -> Constraint.t
+
+  (** [relative_drawdown path ~at_most] limits the fall of the portfolio value
+      from its running maximum, as a fraction of that maximum, in every period:
+      [(peak - value) / peak ≤ at_most], for a path with one entry per period,
+      such as {!Return.cumulative}. The value is [1 + path], and it starts at 1
+      before the first entry of the path, so the peak is never below 1 and a
+      loss in the first period is a fall. Named ["relative drawdown"].
+
+      This is the largest of Palomar's normalised drawdowns (6.3.11), on returns
+      that are added. It is a limit and not a measure in {!Risk} because the
+      ratio is not convex in the weights, while a fixed limit on it is linear.
+      For a fall in absolute terms, limit {!Risk.max_drawdown}.
+
+      @raise Invalid_argument
+        if [at_most] is not finite, is negative, or is 1 or more. *)
+  val relative_drawdown : (yes, yes) t -> at_most:float -> Constraint.t
 
   (** An upper limit on any convex risk measure. Named ["risk"]. *)
   val risk : (yes, _) t -> at_most:float -> Constraint.t
@@ -483,9 +503,11 @@ module Multi_period : sig
       [1ᵀz + costs ≤ 0] for its trades [z], so what is bought and what the
       trading costs come out of what is sold, and the weights sum to less than
       one afterwards. Weights stay fractions of the value before the first
-      trade. A cost given here should not also be in [penalty]. The budget is an
-      inequality, so value can be given away; it holds with equality whenever
-      holding more is worth something.
+      trade. The sum of the last period's weights is then added to the
+      objective, so that a cost paid counts against the return it buys; this
+      is Boyd's problem (4.3), where the costs are in the objective and in the
+      budget. A cost given here should not also be in [penalty]. The budget is
+      an inequality, but nothing is given away, since what is left counts.
 
       @raise Invalid_argument if [assets] or [horizon] is less than 1. *)
   val create
@@ -512,7 +534,9 @@ module Multi_period : sig
   val problem : t -> Problem.t
 
   (** The parameter values for one solve: the current weights, and one row of
-      forecast returns per period.
+      forecast returns per period. The holdings should sum to one: without
+      [costs] the first period's weights do, so the first trade makes up any
+      difference.
 
       @raise Invalid_argument if a dimension disagrees. *)
   val bind
@@ -535,6 +559,10 @@ end
 (** Estimates of the inputs from a history of returns, one row per period,
     oldest first. These are the plain estimators; they are a starting point and
     not a view on how inputs should be estimated.
+
+    A covariance from more periods than assets is factorized, which drops what
+    is below about [1e-10] of its largest entry: an asset whose volatility is
+    a hundred-thousandth of another's comes out with no risk at all.
 
     Each raises [Invalid_argument] on a history that is too short, has rows of
     different lengths, or has an entry that is not finite. *)
@@ -564,6 +592,21 @@ module Estimate : sig
 
       @raise Invalid_argument if [intensity] is not between 0 and 1. *)
   val shrink : intensity:float -> Psd.t -> Psd.t
+
+  (** The intensity for {!shrink} that Ledoit and Wolf (2004, "A
+      well-conditioned estimator for large-dimensional covariance matrices")
+      estimate from the returns: large when there are few periods for the
+      number of assets, small when the variances differ much or the assets are
+      strongly correlated. Between 0 and 1. It is 0 for one asset, for returns
+      that never change, and when the covariance is already the target. Needs
+      two periods; from only two it is 0, or a rounding error above it.
+
+      Equal to scikit-learn's [ledoit_wolf_shrinkage], except that a rounding
+      error below 0 is returned as 0. Since {!covariance} divides by one less
+      than the number of periods [T] and scikit-learn by [T],
+      [shrink ~intensity:(ledoit_wolf_intensity r) (covariance r)] is
+      [T / (T - 1)] times scikit-learn's [LedoitWolf().fit(r).covariance_]. *)
+  val ledoit_wolf_intensity : float array array -> float
 
   (** The arguments of {!Risk.factor_variance}. *)
   type factor_model =
@@ -601,14 +644,18 @@ module Backtest : sig
   (** [run ~initial ~policy returns] goes through [returns], one row per period,
       oldest first. Before each period the policy is given the rows before it
       and the weights held, and answers with the weights to hold; it never sees
-      the period it decides for. [cost] is given the trades and answers with
+      the period it decides for. The rows it is given are the rows of [returns]
+      themselves, not copies, and must be left as they are. [cost] is given the trades and answers with
       their cost as a fraction of the value; none by default. After the period
       the weights are what the returns made of them.
 
-      One step per period, fewer if the value falls to zero, where the run ends.
+      One step per period, fewer if the value falls to zero, where the run ends;
+      the return of that last step is -1 at the least, however much more the
+      positions lost.
 
       @raise Invalid_argument
-        if there are no periods, a row is not of the length of [initial], a
+        if there are no periods, an initial weight is not finite, a row is not
+        of the length of [initial], a
         return is below -1 or not finite, the policy answers with another number
         of weights or one that is not finite, or a cost is negative or not
         finite. *)

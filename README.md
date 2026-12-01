@@ -113,21 +113,24 @@ What it has:
   turnover.
 - **Limits:** budget, dollar neutral, long only, bounds, leverage,
   concentration, factor exposure and neutrality, beta neutrality, turnover,
-  participation, and a limit on any risk or return. Each has a name, which
+  participation, the fall from the peak, and a limit on any risk or return. Each has a name, which
   is what an infeasible problem reports.
 - **Formulations:** maximum Sharpe ratio, maximum information ratio and
   risk parity, which need a change of variables.
 - **Multi-period trading:** compiled once, re-solved each period with new
   holdings and forecasts.
 - **Estimates:** mean and covariance of a history, exponentially weighted
-  versions, shrinkage towards equal variances, and a statistical factor
-  model. The plain estimators, as a starting point.
+  versions, shrinkage towards equal variances with the intensity of Ledoit
+  and Wolf, and a statistical factor model. The plain estimators, as a
+  starting point.
 - **Backtest:** runs a policy over a history of returns and reports what it
   held, traded, paid and earned. The policy is given only the periods
   before the one it decides for.
 
 ```ocaml
 let policy ~history ~holdings =
+  (* Nothing to estimate from in the first periods: stay put. *)
+  if Array.length history < 12 then holdings else
   let sigma = Estimate.shrink ~intensity:0.2 (Estimate.covariance history) in
   match
     solve compiled
@@ -154,7 +157,8 @@ and sum to 0.9998, not 1. SCS with its defaults (`1e-4`) agreed with the
 exact answer to six digits on that problem. On the least-CVaR problem of
 the same example, a linear program, OSQP's defaults are off in the third
 decimal (0.3355 for a weight of 1/3). `test/portfolio/test_defaults.ml`
-records what the defaults give.
+holds the defaults to those margins: a thousandth, and a hundredth for
+OSQP on the linear program.
 
 For weights to trade on, ask for more:
 
@@ -180,9 +184,12 @@ let scs =
 These are the settings the library's tests run with. Two things to expect
 with them:
 
-- A solver that cannot reach the tolerance returns `Error Iteration_limit`
-  instead of an inaccurate answer. A trading loop should handle it, by
-  keeping the previous holdings or solving again with looser settings.
+- A solver that runs out of iterations does not always say so the same
+  way. SCS returns `Error Iteration_limit`. So does OSQP when it is far
+  off, but when it is close it returns `Ok` with
+  `Solution.status sol = Optimal_inaccurate`. A trading loop should check
+  for both, and keep the previous holdings or solve again with looser
+  settings.
 - OSQP does not converge on some problems whose solution is exactly zero
   (nothing worth trading) or has several equally good answers. SCS solves
   those. `Cvx.Solver.first_supported` picks by problem class, not by this,

@@ -370,6 +370,207 @@ let test_first_period_loss () =
   close "fall" (0.48 /. 51.) (Solution.objective sol)
 ;;
 
+(* The fall as a fraction of the peak, worked out from the numbers alone:
+   the value is 1 + path and starts at 1. *)
+let realised_relative_drawdown path =
+  let peak = ref 1.0
+  and worst = ref 0.0 in
+  Array.iter
+    (fun level ->
+       let value = 1.0 +. level in
+       peak := Float.max !peak value;
+       worst := Float.max !worst ((!peak -. value) /. !peak))
+    path;
+  !worst
+;;
+
+let realised_path returns weights =
+  let level = ref 0.0 in
+  Array.map
+    (fun row ->
+       Array.iteri (fun i r -> level := !level +. (r *. weights.(i))) row;
+       !level)
+    returns
+;;
+
+(* The returns above: with weights (a, 1 - a) the value is 1 + 0.1a,
+   1.05 - 0.15a, 1.05 + 0.15a, and it ends higher the larger a is. The one
+   fall, for a >= 0.2, is from the peak 1 + 0.1a by 0.25a - 0.05. As a
+   fraction of that peak it is at most 0.1 when 0.25a - 0.05 <= 0.1 + 0.01a,
+   so a = 0.15 / 0.24 = 0.625: from 1.0625 to 0.95625, a fall of 0.10625.
+   (A fall of 0.1 in absolute terms would stop at a = 0.6.) Without the limit
+   a = 1 and the fall is 0.2 / 1.1. *)
+let test_relative_drawdown_binds () =
+  let open Cvx in
+  List.iter
+    (fun (name, solver) ->
+       let weights limits =
+         let w = var ~name:"w" 2 in
+         let path = Return.cumulative returns w in
+         let sol =
+           solved
+             solver
+             (maximize
+                (index path 2)
+                ~subject_to:(Limit.budget w :: Limit.long_only w :: limits path))
+         in
+         Solution.value sol w
+       in
+       let free = weights (fun _ -> []) in
+       close_arr (name ^ ", no limit") [| 1.; 0. |] free;
+       close
+         (name ^ ", fall without the limit")
+         (0.2 /. 1.1)
+         (realised_relative_drawdown (realised_path returns free));
+       let held = weights (fun path -> [ Limit.relative_drawdown path ~at_most:0.1 ]) in
+       close_arr (name ^ ", limit") [| 0.625; 0.375 |] held;
+       close
+         (name ^ ", fall at the limit")
+         0.1
+         (realised_relative_drawdown (realised_path returns held)))
+    both
+;;
+
+(* A loss in the first period is a fall from the starting value of 1. Per
+   unit of the first asset held, a, the value is 1 - 0.2a and then 1 - 0.1a:
+   never above 1, so the fall is 0.2a, and a limit of 0.05 allows a quarter.
+   Measured from the first entry instead there would be no fall at all. *)
+let test_relative_drawdown_first_period () =
+  let open Cvx in
+  let returns = [| [| -0.2; 0. |]; [| 0.1; 0. |] |] in
+  List.iter
+    (fun (name, solver) ->
+       let w = var 2 in
+       let sol =
+         solved
+           solver
+           (maximize
+              (index w 0)
+              ~subject_to:
+                [ Limit.budget w
+                ; Limit.long_only w
+                ; Limit.relative_drawdown (Return.cumulative returns w) ~at_most:0.05
+                ])
+       in
+       close_arr name [| 0.25; 0.75 |] (Solution.value sol w))
+    both
+;;
+
+(* Weights held fixed. All in asset 0 the value is 1.1, 0.9, 1.2: a fall of
+   0.2 / 1.1 = 0.1818. A limit just above allows it, and one just below is
+   reported by name. *)
+let pinned solver returns weights ~at_most =
+  let open Cvx in
+  let w = var (Array.length weights) in
+  compile
+    ~solver
+    (minimize
+       (sum_squares w)
+       ~subject_to:
+         [ Constraint.named "pinned" (eq w (vec weights))
+         ; Limit.relative_drawdown (Return.cumulative returns w) ~at_most
+         ])
+  |> solve
+;;
+
+let test_relative_drawdown_complete () =
+  List.iter
+    (fun (name, solver) ->
+       (match pinned solver returns [| 1.; 0. |] ~at_most:0.183 with
+        | Ok _ -> ()
+        | Error e ->
+          Alcotest.failf "%s: a fall below the limit: %s" name (Cvx.error_to_string e));
+       match pinned solver returns [| 1.; 0. |] ~at_most:0.18 with
+       | Error (Infeasible names) ->
+         List.iter
+           (fun expected ->
+              Alcotest.(check bool)
+                (name ^ ": " ^ expected ^ " in " ^ String.concat "; " names)
+                true
+                (List.mem expected names))
+           [ "pinned"; "relative drawdown" ]
+       | Ok _ -> Alcotest.failf "%s: a fall above the limit is allowed" name
+       | Error e ->
+         Alcotest.failf "%s: expected Infeasible: %s" name (Cvx.error_to_string e))
+    both
+;;
+
+let history tc =
+  let periods = draw tc ~label:"periods" (integers ~min_value:1 ~max_value:8 ())
+  and assets = draw tc ~label:"assets" (integers ~min_value:1 ~max_value:4 ()) in
+  matrix
+    tc
+    ~label:"returns"
+    ~elements:(floats ~min_value:(-0.3) ~max_value:0.3 ())
+    ~nrows:periods
+    ~ncols:assets
+;;
+
+(* Whatever the solver returns keeps the limit, measured on its weights. The
+   last asset is cash, which never falls, so there is always a portfolio
+   within the limit: an infeasible problem is a failure. *)
+let relative_drawdown_is_kept tc =
+  let open Cvx in
+  let returns = Array.map (fun row -> Array.append row [| 0. |]) (history tc) in
+  let assets = Array.length returns.(0) in
+  let at_most = draw tc ~label:"at most" (floats ~min_value:0. ~max_value:0.9 ()) in
+  let w = var assets in
+  let path = Return.cumulative returns w in
+  match
+    compile
+      ~solver:loose
+      (maximize
+         (index path (Array.length returns - 1))
+         ~subject_to:
+           [ Limit.budget w; Limit.long_only w; Limit.relative_drawdown path ~at_most ])
+    |> solve
+  with
+  | Error Iteration_limit -> assume tc false
+  | Error e -> Alcotest.failf "unexpected error: %s" (Cvx.error_to_string e)
+  | Ok sol ->
+    let weights = Solution.value sol w in
+    let fall = realised_relative_drawdown (realised_path returns weights) in
+    note tc (Printf.sprintf "a fall of %.9g for a limit of %.9g" fall at_most);
+    require tc ~msg:"the fall is within the limit" (fall <= at_most +. 1e-5);
+    (* All in cash meets the limit and ends at zero. *)
+    require tc ~msg:"no worse than cash" (Solution.objective sol >= -1e-5)
+;;
+
+(* The limit is no tighter than it says: fixed weights are allowed by a
+   limit a little above their fall, and refused by one a little below. *)
+let relative_drawdown_is_exact tc =
+  let returns = history tc in
+  let assets = Array.length returns.(0) in
+  let raw =
+    draw
+      tc
+      ~label:"weights"
+      (lists
+         (floats ~min_value:0.01 ~max_value:1. ())
+         ~min_size:assets
+         ~max_size:assets
+         ())
+    |> Array.of_list
+  in
+  let total = Array.fold_left ( +. ) 0. raw in
+  let weights = Array.map (fun x -> x /. total) raw in
+  let fall = realised_relative_drawdown (realised_path returns weights) in
+  note tc (Printf.sprintf "a fall of %.9g" fall);
+  assume tc (fall <= 0.9);
+  (match pinned loose returns weights ~at_most:(fall +. 0.01) with
+   | Ok _ -> ()
+   | Error Iteration_limit -> assume tc false
+   | Error e -> Alcotest.failf "a fall below the limit: %s" (Cvx.error_to_string e));
+  if fall >= 0.02
+  then (
+    match pinned loose returns weights ~at_most:(fall -. 0.01) with
+    | Error (Infeasible names) ->
+      require tc ~msg:"named" (names = [] || List.mem "relative drawdown" names)
+    | Error Iteration_limit -> assume tc false
+    | Ok _ -> Alcotest.fail "a fall above the limit is allowed"
+    | Error e -> Alcotest.failf "unexpected error: %s" (Cvx.error_to_string e))
+;;
+
 let raises f =
   match f () with
   | _ -> false
@@ -389,7 +590,15 @@ let test_inputs () =
     Risk.Value.evar ~level:0.5 [| 0.; Float.nan |]);
   rejected "value: no path, mean" (fun () -> Risk.Value.average_drawdown [||]);
   rejected "value: no path, cdar" (fun () -> Risk.Value.cdar ~level:0.5 [||]);
-  rejected "value: no losses, evar" (fun () -> Risk.Value.evar ~level:0.5 [||])
+  rejected "value: no losses, evar" (fun () -> Risk.Value.evar ~level:0.5 [||]);
+  List.iter
+    (fun at_most ->
+       rejected (Printf.sprintf "relative drawdown of at most %g" at_most) (fun () ->
+         Limit.relative_drawdown p ~at_most))
+    [ -0.1; 1.; 1.5; Float.nan; Float.infinity; Float.neg_infinity ];
+  (* Both ends that are allowed: no fall at all, and anything short of all. *)
+  ignore (Limit.relative_drawdown p ~at_most:0.);
+  ignore (Limit.relative_drawdown p ~at_most:0.99)
 ;;
 
 let () =
@@ -408,6 +617,13 @@ let () =
         ; case "a loss in the first period" test_first_period_loss
         ; case "a limit by period" test_drawdown_limit_by_period
         ; case "named in an infeasible problem" test_drawdown_named
+        ] )
+    ; ( "relative drawdown"
+      , [ case "the limit decides the answer" test_relative_drawdown_binds
+        ; case "a loss in the first period" test_relative_drawdown_first_period
+        ; case "allowed below, refused above" test_relative_drawdown_complete
+        ; case "kept by any solution" (few relative_drawdown_is_kept)
+        ; case "no tighter than it says" (few relative_drawdown_is_exact)
         ] )
     ; ( "evar"
       , [ case "by hand" test_evar_by_hand

@@ -64,6 +64,8 @@ let accepted =
     , "let d = Risk.average_drawdown (Return.cumulative [| mu; mu |] w) in maximize (sub \
        (Return.expected mu w) d.value)" )
   ; "cdar limit", "Limit.risk (Risk.cdar ~level:0.9 w).value ~at_most:0.1"
+  ; ( "a limit on the relative fall"
+    , "Limit.relative_drawdown (Return.cumulative [| mu; mu |] w) ~at_most:0.1" )
   ; "minimize evar", "minimize (Risk.evar ~level:0.9 losses).value"
   ; "evar of a convex loss", "minimize (Risk.evar ~level:0.9 (abs w)).value"
   ; "maximize growth", "maximize (Return.log_growth [| mu; mu |] w)"
@@ -114,6 +116,8 @@ let rejected =
   ; "evar of a concave loss", "Risk.evar ~level:0.9 (sqrt w)"
   ; "drawdown of a convex path", "Risk.max_drawdown (abs w)"
   ; "drawdown of a concave path", "Risk.max_drawdown (sqrt w)"
+  ; "relative drawdown of a convex path", "Limit.relative_drawdown (abs w) ~at_most:0.1"
+  ; "relative drawdown of a concave path", "Limit.relative_drawdown (sqrt w) ~at_most:0.1"
   ; "minimize growth", "minimize (Return.log_growth [| mu; mu |] w)"
   ; ( "minimize the worst-case return"
     , "minimize (Return.worst_case_expected mu ~radius:0.1 ~shape:sigma w)" )

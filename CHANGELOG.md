@@ -19,6 +19,20 @@
 - `Risk.worst_case_variance_ellipsoid`: the worst variance over covariance
   matrices within a distance of an estimate, with a shape matrix over the
   entries (Palomar lemma 14.4).
+- `Estimate.ledoit_wolf_intensity`: the shrinkage intensity of Ledoit and
+  Wolf, checked against scikit-learn.
+- `Limit.relative_drawdown`: a limit on the fall from the peak as a
+  fraction of the peak.
+- Fixed: `Multi_period` with `costs` did not weigh a cost against the gain
+  it bought, so any trade with a positive forecast was made whatever it
+  cost, and value could be given away. What is left after the last period
+  now counts in the objective, as in Boyd's problem (4.3).
+- Fixed: `Estimate.factor_model` dropped a variance far below the largest.
+- Fixed: `Backtest.run` accepted initial weights that were not finite, and
+  could record a return below -1 in the step where everything is lost.
+- README: OSQP can return `Ok` with `Optimal_inaccurate` where the note
+  said it would return an error; the backtest snippet failed in its first
+  period.
 
 ### cvx-portfolio, milestones 5 and 6
 

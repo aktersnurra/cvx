@@ -303,10 +303,10 @@ module Risk = struct
     ;;
   end
 
-  (* How far each point of the path is below a ceiling that starts at the
-     path and never falls. The ceiling is the running maximum when it is
-     pushed down as far as it goes. *)
-  let drawdowns (path : (yes, yes) t) =
+  (* A ceiling that is above the path and above zero and never falls, with
+     the constraints that say so. It is the running maximum when it is pushed
+     down as far as it goes. *)
+  let ceiling_over (path : (yes, yes) t) =
     let periods = dim path in
     let ceiling = var ~name:"running maximum" periods in
     let rising =
@@ -318,12 +318,13 @@ module Risk = struct
             (slice ceiling ~pos:0 ~len:(periods - 1))
         ]
     in
+    ceiling, ge ceiling path :: ge ceiling (const 0.0) :: rising
+  ;;
+
+  let drawdowns path =
+    let ceiling, above = ceiling_over path in
     { value = affine (sub ceiling path)
-    ; subject_to =
-        Constraint.all
-          (List.map
-             (Constraint.named "drawdown")
-             (ge ceiling path :: ge ceiling (const 0.0) :: rising))
+    ; subject_to = Constraint.all (List.map (Constraint.named "drawdown") above)
     }
   ;;
 
@@ -558,6 +559,21 @@ module Limit = struct
     named "participation" (le (abs z) (vec (Array.map (fun v -> at_most *. v) volume)))
   ;;
 
+  (* With value 1 + path and peak 1 + m, for m the running maximum of the path
+     and of zero, (peak - value) / peak <= s is m - path <= s (1 + m), as the
+     peak is positive: (1 - s) m - path <= s. A ceiling above m makes the left
+     side larger, as 1 - s > 0, so one that is not pushed down only tightens
+     the limit, and the limit itself pushes it down. *)
+  let relative_drawdown path ~at_most =
+    if not (Float.is_finite at_most && at_most >= 0.0 && at_most < 1.0)
+    then invalid "Limit.relative_drawdown: a fall of %g" at_most;
+    let ceiling, above = Risk.ceiling_over path in
+    Constraint.all
+      (List.map
+         (named "relative drawdown")
+         (le (sub (scale (1.0 -. at_most) ceiling) path) (const at_most) :: above))
+  ;;
+
   let risk e ~at_most = named "risk" (le e (const at_most))
   let return e ~at_least = named "return" (ge e (const at_least))
 end
@@ -747,7 +763,15 @@ module Multi_period = struct
        | None -> []
        | Some limits -> limits ~period:t ~weights:plan.(t) ~trades:(trades t))
     in
-    { problem = maximize (sum_for horizon gain) ~subject_to:[ for_all horizon limited ]
+    (* With costs paid from the portfolio, what is left of it at the end
+       counts as well: the objective is the value after the last period, to
+       first order, so a cost is weighed against the gain it buys. *)
+    let objective =
+      match costs with
+      | None -> sum_for horizon gain
+      | Some _ -> add (sum_for horizon gain) (affine (sum plan.(horizon - 1)))
+    in
+    { problem = maximize objective ~subject_to:[ for_all horizon limited ]
     ; holdings
     ; forecasts
     ; plan
@@ -898,6 +922,48 @@ module Estimate = struct
          m)
   ;;
 
+  (* Ledoit and Wolf (2004), as scikit-learn's ledoit_wolf_shrinkage computes
+     it. With x the returns about their means and S = x'x / T: [error]
+     estimates the squared error of S, [dispersion] is the squared distance
+     of S from the target, both per asset, and the intensity is their ratio.
+     The error is not negative and the ratio not above one but for rounding,
+     which scikit-learn lets through below zero. *)
+  let ledoit_wolf_intensity r =
+    let periods, assets = checked "ledoit_wolf_intensity" ~least:2 r in
+    if assets = 1
+    then 0.0
+    else (
+      let t = float_of_int periods
+      and n = float_of_int assets in
+      let mean = weighted_mean (Array.make periods (1.0 /. t)) r assets in
+      let x = Array.map (Array.mapi (fun i v -> v -. mean.(i))) r in
+      let fourth =
+        Array.fold_left
+          (fun acc row ->
+             let square = Array.fold_left (fun s v -> s +. (v *. v)) 0.0 row in
+             acc +. (square *. square))
+          0.0
+          x
+      in
+      let trace = ref 0.0
+      and squares = ref 0.0 in
+      for i = 0 to assets - 1 do
+        for j = 0 to assets - 1 do
+          let s =
+            Array.fold_left (fun acc row -> acc +. (row.(i) *. row.(j))) 0.0 x /. t
+          in
+          if i = j then trace := !trace +. s;
+          squares := !squares +. (s *. s)
+        done
+      done;
+      let level = !trace /. n in
+      let dispersion =
+        (!squares -. (2.0 *. level *. !trace) +. (n *. level *. level)) /. n
+      in
+      let error = Float.min (((fourth /. t) -. !squares) /. (n *. t)) dispersion in
+      if error = 0.0 then 0.0 else Float.max 0.0 (error /. dispersion))
+  ;;
+
   (* Eigenvalues and eigenvectors of a symmetric matrix by Jacobi rotations:
      the columns of the second result. *)
   let eigen (m : float array array) =
@@ -970,10 +1036,9 @@ module Estimate = struct
     in
     let variances = Array.map (fun column -> Float.max 0.0 values.(column)) kept in
     { loadings
-    ; factor_cov =
-        Psd.of_matrix
-          (Array.init factors (fun a ->
-             Array.init factors (fun b -> if a = b then variances.(a) else 0.0)))
+    ; (* Diagonal, and given as such: a factorization would drop a variance far
+         below the largest. *)
+      factor_cov = Psd.of_factor ~diag:variances [| Array.make factors 0.0 |]
     ; specific =
         Array.init n (fun i ->
           let explained = ref 0.0 in
@@ -1000,6 +1065,11 @@ module Backtest = struct
     let periods = Array.length returns in
     if periods = 0 then invalid "Backtest.run: no periods";
     let assets = Array.length initial in
+    Array.iteri
+      (fun i w ->
+         if not (Float.is_finite w)
+         then invalid "Backtest.run: the initial weight of asset %d is %g" i w)
+      initial;
     Array.iteri
       (fun t row ->
          if Array.length row <> assets
@@ -1052,7 +1122,8 @@ module Backtest = struct
           (t + 1)
           drifted
           value
-          ({ weights; trades; cost = paid; return = !earned; value } :: steps))
+          ({ weights; trades; cost = paid; return = Float.max (-1.0) !earned; value }
+           :: steps))
     in
     go 0 (Array.copy initial) 1.0 []
   ;;

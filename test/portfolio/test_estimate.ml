@@ -4,7 +4,12 @@
      c = np.cov(r, rowvar=False, ddof=1)
      w = lam ** np.arange(T - 1, -1, -1); w /= w.sum()   # lam = 0.5 ** (1 / 2)
      np.cov(r, rowvar=False, aweights=w, ddof=0)
-     np.linalg.eigh(c) *)
+     np.linalg.eigh(c)
+
+   and scikit-learn's (1.9.1) for the Ledoit-Wolf intensity:
+
+     sklearn.covariance.ledoit_wolf_shrinkage(r)
+     sklearn.covariance.LedoitWolf().fit(r).covariance_ *)
 
 open Hegel
 open Hegel.Generators
@@ -70,6 +75,62 @@ let test_shrink () =
     (Cvx.Psd.to_matrix (Estimate.shrink ~intensity:0. c))
 ;;
 
+let close = Alcotest.(check (float 1e-10))
+
+(* More assets than periods. *)
+let wide =
+  [| [| 0.03; -0.01; 0.02; 0.00; 0.01 |]
+   ; [| -0.02; 0.04; 0.01; -0.03; 0.02 |]
+   ; [| 0.01; 0.02; -0.04; 0.05; -0.01 |]
+   ; [| 0.00; -0.03; 0.03; 0.01; 0.04 |]
+  |]
+;;
+
+let test_ledoit_wolf () =
+  close
+    "six periods of three assets"
+    0.159473804554587
+    (Estimate.ledoit_wolf_intensity returns);
+  close "more assets than periods" 0.75768784665943 (Estimate.ledoit_wolf_intensity wide);
+  close
+    "more error than dispersion, so all the way"
+    1.
+    (Estimate.ledoit_wolf_intensity
+       [| [| 0.01; 0.; 0. |]
+        ; [| 0.; 0.01; 0. |]
+        ; [| 0.; 0.; 0.011 |]
+        ; [| -0.01; 0.; 0. |]
+       |]);
+  let exactly name r =
+    Alcotest.(check (float 0.)) name 0. (Estimate.ledoit_wolf_intensity r)
+  in
+  exactly "returns that never change" (Array.make 4 [| 0.25; 0.5 |]);
+  exactly
+    "equal variances and no correlation already"
+    [| [| 1.; 0. |]; [| -1.; 0. |]; [| 0.; 1. |]; [| 0.; -1. |] |];
+  exactly "one asset" [| [| 0.1 |]; [| 0.2 |]; [| 0.4 |] |];
+  (* scikit-learn's own answer here is -1.4e-17, from rounding. *)
+  exactly "two periods" [| [| 0.02; 0.05; 0.12 |]; [| 0.01; -0.03; -0.10 |] |]
+;;
+
+(* scikit-learn shrinks the covariance divided by T, the library the one
+   divided by T - 1, by the same intensity: T / (T - 1) times as large. *)
+let test_ledoit_wolf_covariance () =
+  let fitted =
+    [| [| 0.0010091571083; 0.0002848449885; 0.0007868259107 |]
+     ; [| 0.0002848449885; 0.0025291086451; 0.0043520578564 |]
+     ; [| 0.0007868259107; 0.0043520578564; 0.0136450675799 |]
+    |]
+  in
+  close_mat
+    "six fifths of LedoitWolf().fit(r).covariance_"
+    (Array.map (Array.map (fun v -> v *. 6. /. 5.)) fitted)
+    (Cvx.Psd.to_matrix
+       (Estimate.shrink
+          ~intensity:(Estimate.ledoit_wolf_intensity returns)
+          (Estimate.covariance returns)))
+;;
+
 let model_matrix (m : Estimate.factor_model) =
   let n = Array.length m.loadings in
   let omega = Cvx.Psd.to_matrix m.factor_cov in
@@ -128,6 +189,15 @@ let test_factor_model () =
           ~factor_cov:one.factor_cov
           ~specific:one.specific
           (Cvx.vec w))).(0)
+;;
+
+(* A variance far below the others is kept too. *)
+let test_small_variances () =
+  let c = Cvx.Psd.of_factor ~diag:[| 1.; 1e-11 |] [| [| 0.; 0. |] |] in
+  let m = Estimate.factor_model ~factors:2 c in
+  let model = model_matrix m in
+  Alcotest.(check (float 1e-20)) "the small one" 1e-11 model.(1).(1);
+  Alcotest.(check (float 1e-12)) "the large one" 1. model.(0).(0)
 ;;
 
 let history tc =
@@ -190,6 +260,42 @@ let long_halflife_is_the_plain_estimate tc =
     (Estimate.mean r)
 ;;
 
+(* The intensity is a share, fit for [shrink]. Away from returns that hardly
+   vary and from a covariance that is already the target, where it is a ratio
+   of two rounding errors, it does not depend on the unit of the returns or
+   on the level of each asset's. *)
+let the_intensity_is_a_share_free_of_scale_and_level tc =
+  let r = history tc in
+  let n = Array.length r.(0) in
+  let a = Estimate.ledoit_wolf_intensity r in
+  require tc ~msg:"between 0 and 1" (a >= 0. && a <= 1.);
+  ignore (Estimate.shrink ~intensity:a (Estimate.covariance r));
+  let c = Cvx.Psd.to_matrix (Estimate.covariance r) in
+  let level = ref 0. in
+  Array.iteri (fun i row -> level := !level +. (row.(i) /. float_of_int n)) c;
+  let dispersion = ref 0. in
+  Array.iteri
+    (fun i row ->
+       Array.iteri
+         (fun j v ->
+            let d = v -. if i = j then !level else 0. in
+            dispersion := !dispersion +. (d *. d /. float_of_int n))
+         row)
+    c;
+  assume tc (!level >= 1e-12 && (n = 1 || !dispersion >= 1e-6 *. !level *. !level));
+  let size = draw tc ~label:"scale" (floats ~min_value:1e-3 ~max_value:1e3 ()) in
+  let scale = if draw tc ~label:"negated" (booleans ()) then -.size else size in
+  let shift =
+    Array.init n (fun _ ->
+      draw tc ~label:"shift" (floats ~min_value:(-1.) ~max_value:1. ()))
+  in
+  let same msg r' =
+    require tc ~msg (Float.abs (Estimate.ledoit_wolf_intensity r' -. a) <= 1e-6)
+  in
+  same "scaled" (Array.map (Array.map (fun v -> scale *. v)) r);
+  same "shifted" (Array.map (Array.mapi (fun i v -> v +. shift.(i))) r)
+;;
+
 let raises f =
   match f () with
   | _ -> false
@@ -204,6 +310,15 @@ let test_inputs () =
     Estimate.covariance [| [| 0.1; 0.2 |]; [| 0.1 |] |]);
   rejected "a return that is not a number" (fun () ->
     Estimate.mean [| [| Float.nan |]; [| 0.1 |] |]);
+  rejected "one period for an intensity" (fun () ->
+    Estimate.ledoit_wolf_intensity [| [| 0.1; 0.2 |] |]);
+  rejected "no history for an intensity" (fun () -> Estimate.ledoit_wolf_intensity [||]);
+  rejected "no assets for an intensity" (fun () ->
+    Estimate.ledoit_wolf_intensity [| [||]; [||] |]);
+  rejected "rows of different lengths for an intensity" (fun () ->
+    Estimate.ledoit_wolf_intensity [| [| 0.1; 0.2 |]; [| 0.1 |] |]);
+  rejected "an infinite return for an intensity" (fun () ->
+    Estimate.ledoit_wolf_intensity [| [| 0.1 |]; [| Float.infinity |] |]);
   rejected "a half-life of zero" (fun () -> Estimate.ewma_mean ~halflife:0. returns);
   rejected "an intensity above one" (fun () ->
     Estimate.shrink ~intensity:1.5 (Estimate.covariance returns));
@@ -223,6 +338,11 @@ let () =
         ; case "exponentially weighted" test_weighted
         ; case "shrinkage" test_shrink
         ; case "factor model" test_factor_model
+        ; case "small variances" test_small_variances
+        ] )
+    ; ( "against scikit-learn"
+      , [ case "Ledoit-Wolf intensity" test_ledoit_wolf
+        ; case "Ledoit-Wolf covariance" test_ledoit_wolf_covariance
         ] )
     ; ( "properties"
       , [ case
@@ -231,6 +351,9 @@ let () =
         ; case
             "a long half-life is the plain estimate"
             (property long_halflife_is_the_plain_estimate)
+        ; case
+            "the Ledoit-Wolf intensity is a share, free of scale and level"
+            (property the_intensity_is_a_share_free_of_scale_and_level)
         ] )
     ; "inputs", [ case "rejected" test_inputs ]
     ]

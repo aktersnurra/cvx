@@ -316,11 +316,25 @@ let test_costs_paid_from_the_portfolio () =
          (Multi_period.plan two sol))
     both;
   (* Nothing worth buying: nothing is traded, and nothing is paid. Cash
-     earns a little, or giving it away would cost nothing: the budget is an
-     inequality. *)
+     earns nothing, and still none of it is given away, though the budget is
+     an inequality: what is left at the end counts. *)
   let one = Multi_period.create ~assets:2 ~horizon:1 ~costs ~limits () in
-  let sol = solved scs one ~holdings:cash ~forecasts:[| [| -0.1; 0.01 |] |] in
-  close_plan "nothing bought" [| cash |] (Multi_period.plan one sol)
+  let sol = solved scs one ~holdings:cash ~forecasts:[| [| -0.1; 0. |] |] in
+  close_plan "nothing bought" [| cash |] (Multi_period.plan one sol);
+  (* A forecast of 0.005 does not pay for a cost of 0.01: buying x would
+     earn 0.005 x and cost 0.01 x. Over two periods it earns 0.01 x and
+     selling is not forced, so it is exactly not worth it either; at 0.006
+     a period it is, by 0.002 x. *)
+  let sol = solved scs one ~holdings:cash ~forecasts:[| [| 0.005; 0. |] |] in
+  close_plan "the cost is more than the gain" [| cash |] (Multi_period.plan one sol);
+  let two = Multi_period.create ~assets:2 ~horizon:2 ~costs ~limits () in
+  let sol =
+    solved scs two ~holdings:cash ~forecasts:[| [| 0.006; 0. |]; [| 0.006; 0. |] |]
+  in
+  close_plan
+    "worth it over two periods"
+    [| [| bought; 0. |]; [| bought; 0. |] |]
+    (Multi_period.plan two sol)
 ;;
 
 let raises f =
