@@ -4,7 +4,6 @@
    the same numbers. A field the header does not have fails the C compile. *)
 
 type any = Struct : _ Ctypes.structure Ctypes.typ -> any
-
 type field = { name : string; offset : int; size : int }
 
 let describe (Struct typ) =
@@ -27,7 +26,8 @@ let c_program ~header structs =
       List.iter
         (fun f ->
           Printf.bprintf b
-            "  printf(\"%%zu %%zu\\n\", offsetof(%s, %s), sizeof(((%s *)0)->%s));\n"
+            "  printf(\"%%zu %%zu\\n\", offsetof(%s, %s), sizeof(((%s \
+             *)0)->%s));\n"
             tag f.name tag f.name)
         fields)
     structs;

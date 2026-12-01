@@ -54,23 +54,29 @@ let test_by_hand () =
   exact "shortfall, order 2" 0.0725 (lower_partial_moment ~order:2. losses);
   exact "shortfall, order 3" 0.03325 (lower_partial_moment ~order:3. losses);
   (* Below a return of 0.1: 0, 0.1, 0.3, 0.6. *)
-  exact "shortfall below a target" 0.25 (lower_partial_moment ~order:1. ~target:0.1 losses);
+  exact "shortfall below a target" 0.25
+    (lower_partial_moment ~order:1. ~target:0.1 losses);
   exact "worst case" 0.5 (worst_case losses);
   exact "cvar, worst half" 0.35 (cvar ~level:0.5 losses);
   exact "cvar, worst quarter" 0.5 (cvar ~level:0.75 losses);
   (* The worst 1.6 scenarios: (0.5 + 0.6 * 0.2) / 1.6. *)
   exact "cvar, part of a scenario" 0.3875 (cvar ~level:0.6 losses);
   (* The worst 3.996 scenarios: all of the first three and 0.996 of the last. *)
-  exact "cvar, nearly everything" ((0.7 -. 0.0996) /. 3.996) (cvar ~level:0.001 losses);
+  exact "cvar, nearly everything"
+    ((0.7 -. 0.0996) /. 3.996)
+    (cvar ~level:0.001 losses);
   exact "one scenario" 0.3 (cvar ~level:0.9 [| 0.3 |])
 
 let test_expressions_by_hand () =
   let l = Cvx.vec losses in
   exact "mean absolute deviation" 0.2 (value (Risk.mean_absolute_deviation l));
   exact "semivariance" 0.03125 (value (Risk.semivariance l));
-  exact "shortfall, order 1" 0.175 (value (Risk.lower_partial_moment ~order:1. l));
-  exact "shortfall, order 2" 0.0725 (value (Risk.lower_partial_moment ~order:2. l));
-  exact "shortfall, order 3" 0.03325 (value (Risk.lower_partial_moment ~order:3. l));
+  exact "shortfall, order 1" 0.175
+    (value (Risk.lower_partial_moment ~order:1. l));
+  exact "shortfall, order 2" 0.0725
+    (value (Risk.lower_partial_moment ~order:2. l));
+  exact "shortfall, order 3" 0.03325
+    (value (Risk.lower_partial_moment ~order:3. l));
   exact "shortfall below a target" 0.25
     (value (Risk.lower_partial_moment ~order:1. ~target:0.1 l));
   exact "worst case" 0.5 (value (Risk.worst_case l));
@@ -80,7 +86,10 @@ let test_expressions_by_hand () =
       List.iter
         (fun (level, expected) ->
           let sol = solved solver (Cvx.minimize (Risk.cvar ~level l)) in
-          close (Printf.sprintf "%s cvar at %g" name level) expected (Cvx.Solution.objective sol))
+          close
+            (Printf.sprintf "%s cvar at %g" name level)
+            expected
+            (Cvx.Solution.objective sol))
         [ (0.5, 0.35); (0.75, 0.5); (0.6, 0.3875) ])
     both
 
@@ -89,18 +98,24 @@ let near a b = Float.abs (a -. b) <= 1e-9 *. (1. +. Float.abs a +. Float.abs b)
 let some_losses tc =
   let n = draw tc ~label:"scenarios" (integers ~min_value:1 ~max_value:20 ()) in
   draw tc ~label:"losses"
-    (lists (floats ~min_value:(-10.) ~max_value:10. ()) ~min_size:n ~max_size:n ())
+    (lists
+       (floats ~min_value:(-10.) ~max_value:10. ())
+       ~min_size:n ~max_size:n ())
   |> Array.of_list
 
 let expressions_agree_with_values tc =
   let losses = some_losses tc in
   let l = Cvx.vec losses in
-  let target = draw tc ~label:"target" (floats ~min_value:(-5.) ~max_value:5. ()) in
+  let target =
+    draw tc ~label:"target" (floats ~min_value:(-5.) ~max_value:5. ())
+  in
   let agree msg a b = require tc ~msg (near a b) in
   agree "mean absolute deviation"
     (Risk.Value.mean_absolute_deviation losses)
     (value (Risk.mean_absolute_deviation l));
-  agree "semivariance" (Risk.Value.semivariance losses) (value (Risk.semivariance l));
+  agree "semivariance"
+    (Risk.Value.semivariance losses)
+    (value (Risk.semivariance l));
   List.iter
     (fun order ->
       agree
@@ -113,17 +128,22 @@ let expressions_agree_with_values tc =
 (* The minimum over the threshold is the mean of the tail. *)
 let cvar_expression_agrees_with_value tc =
   let losses = some_losses tc in
-  let level = draw tc ~label:"level" (floats ~min_value:0.05 ~max_value:0.95 ()) in
+  let level =
+    draw tc ~label:"level" (floats ~min_value:0.05 ~max_value:0.95 ())
+  in
   (* Compared to five digits, so the solver is asked for seven. A first-order
      solver can still run out of iterations when two losses are nearly
      equal; such a case says nothing about the measure and is discarded. *)
   let loose =
-    Cvx_scs.solver ~settings:{ Cvx_scs.default_settings with eps_abs = 1e-7; eps_rel = 1e-7 } ()
+    Cvx_scs.solver
+      ~settings:{ Cvx_scs.default_settings with eps_abs = 1e-7; eps_rel = 1e-7 }
+      ()
   in
   let sol =
     match
       Result.bind
-        (Cvx.compile ~solver:loose (Cvx.minimize (Risk.cvar ~level (Cvx.vec losses))))
+        (Cvx.compile ~solver:loose
+           (Cvx.minimize (Risk.cvar ~level (Cvx.vec losses))))
         Cvx.solve
     with
     | Ok sol -> sol
@@ -134,7 +154,8 @@ let cvar_expression_agrees_with_value tc =
   in
   let expected = Risk.Value.cvar ~level losses in
   require tc ~msg:"cvar"
-    (Float.abs (Cvx.Solution.objective sol -. expected) <= 1e-5 *. (1. +. Float.abs expected))
+    (Float.abs (Cvx.Solution.objective sol -. expected)
+    <= 1e-5 *. (1. +. Float.abs expected))
 
 (* A larger tail can only bring the average down, and the tail's average is
    never below the overall one. *)
@@ -143,7 +164,9 @@ let measures_are_ordered tc =
   let a = draw tc ~label:"a" (floats ~min_value:0.01 ~max_value:0.99 ()) in
   let b = draw tc ~label:"b" (floats ~min_value:0.01 ~max_value:0.99 ()) in
   let low = Float.min a b and high = Float.max a b in
-  let mean = Array.fold_left ( +. ) 0. losses /. float_of_int (Array.length losses) in
+  let mean =
+    Array.fold_left ( +. ) 0. losses /. float_of_int (Array.length losses)
+  in
   let ( <=~ ) x y = x <= y +. 1e-9 in
   require tc ~msg:"mean <= cvar" (mean <=~ Risk.Value.cvar ~level:low losses);
   require tc ~msg:"cvar grows with the level"
@@ -172,12 +195,18 @@ let test_least_risk () =
   let check name risk solvers =
     let w = var ~name:"w" 2 in
     let losses = neg (Return.scenarios returns w) in
-    let problem = minimize (risk losses) ~subject_to:[ Limit.budget w; Limit.long_only w ] in
+    let problem =
+      minimize (risk losses) ~subject_to:[ Limit.budget w; Limit.long_only w ]
+    in
     List.iter
       (fun (solver_name, solver) ->
         let sol = solved solver problem in
-        close_arr (solver_name ^ ", " ^ name) [| 0.4; 0.6 |] (Solution.value sol w);
-        close (solver_name ^ ", " ^ name ^ " value") 0.02 (Solution.objective sol))
+        close_arr
+          (solver_name ^ ", " ^ name)
+          [| 0.4; 0.6 |] (Solution.value sol w);
+        close
+          (solver_name ^ ", " ^ name ^ " value")
+          0.02 (Solution.objective sol))
       solvers
   in
   check "worst case" Risk.worst_case both;
@@ -195,7 +224,9 @@ let test_no_spread () =
     List.iter
       (fun (solver_name, solver) ->
         let sol = solved solver problem in
-        close_arr (solver_name ^ ", " ^ name) [| 0.4; 0.6 |] (Solution.value sol w))
+        close_arr
+          (solver_name ^ ", " ^ name)
+          [| 0.4; 0.6 |] (Solution.value sol w))
       solvers
   in
   check "mean absolute deviation" Risk.mean_absolute_deviation both;
@@ -222,15 +253,22 @@ let test_shortfall_limit () =
     in
     List.iter
       (fun (solver_name, solver) ->
-        close_arr (solver_name ^ ", " ^ name) expected
+        close_arr
+          (solver_name ^ ", " ^ name)
+          expected
           (Solution.value (solved solver problem) w))
       solvers
   in
   check "order 1" ~order:1. ~at_most:0.07 [| 0.8; 0.2 |] both;
-  check "order 2" ~order:2. ~at_most:0.0128 [| 13. /. 15.; 2. /. 15. |] [ ("SCS", scs) ];
-  check "order 3" ~order:3. ~at_most:0.0005 [| 2. /. 3.; 1. /. 3. |] [ ("SCS", scs) ]
+  check "order 2" ~order:2. ~at_most:0.0128
+    [| 13. /. 15.; 2. /. 15. |]
+    [ ("SCS", scs) ];
+  check "order 3" ~order:3. ~at_most:0.0005
+    [| 2. /. 3.; 1. /. 3. |]
+    [ ("SCS", scs) ]
 
-let raises f = match f () with _ -> false | exception Invalid_argument _ -> true
+let raises f =
+  match f () with _ -> false | exception Invalid_argument _ -> true
 
 let test_inputs () =
   let l = Cvx.vec losses in
@@ -240,11 +278,14 @@ let test_inputs () =
   rejected "level not a number" (fun () -> Risk.cvar ~level:Float.nan l);
   rejected "order below 1" (fun () -> Risk.lower_partial_moment ~order:0.5 l);
   rejected "value: level 1" (fun () -> Risk.Value.cvar ~level:1. losses);
-  rejected "value: order below 1" (fun () -> Risk.Value.lower_partial_moment ~order:0.5 losses);
+  rejected "value: order below 1" (fun () ->
+      Risk.Value.lower_partial_moment ~order:0.5 losses);
   rejected "value: no losses" (fun () -> Risk.Value.cvar ~level:0.5 [||]);
   rejected "value: no losses, worst case" (fun () -> Risk.Value.worst_case [||]);
-  rejected "value: no losses, deviation" (fun () -> Risk.Value.mean_absolute_deviation [||]);
-  rejected "value: no losses, semivariance" (fun () -> Risk.Value.semivariance [||]);
+  rejected "value: no losses, deviation" (fun () ->
+      Risk.Value.mean_absolute_deviation [||]);
+  rejected "value: no losses, semivariance" (fun () ->
+      Risk.Value.semivariance [||]);
   rejected "value: no losses, shortfall" (fun () ->
       Risk.Value.lower_partial_moment ~order:1. [||])
 
@@ -256,8 +297,10 @@ let () =
         [
           case "by hand" test_by_hand;
           case "expressions by hand" test_expressions_by_hand;
-          case "expressions agree with values" (property expressions_agree_with_values);
-          case "cvar expression agrees with value" (property cvar_expression_agrees_with_value);
+          case "expressions agree with values"
+            (property expressions_agree_with_values);
+          case "cvar expression agrees with value"
+            (property cvar_expression_agrees_with_value);
           case "measures are ordered" (property measures_are_ordered);
           case "inputs" test_inputs;
         ] );

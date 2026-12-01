@@ -1,10 +1,11 @@
 (** The interface a solver package implements. *)
 
 type status = Optimal | Optimal_inaccurate
+
 type failure =
   | Infeasible of float array option
-      (** With the solver's certificate when it gives one: a multiplier per
-          row of [A], nonzero on the rows that contradict each other. *)
+      (** With the solver's certificate when it gives one: a multiplier per row
+          of [A], nonzero on the rows that contradict each other. *)
   | Unbounded
   | Iteration_limit
   | Failed of string

@@ -7,9 +7,7 @@ type constr =
 
 type t = { sense : sense; objective : Expr.t; constraints : constr list }
 
-let rec flatten = function
-  | All cs -> List.concat_map flatten cs
-  | c -> [ c ]
+let rec flatten = function All cs -> List.concat_map flatten cs | c -> [ c ]
 
 let exprs t =
   t.objective
@@ -21,14 +19,16 @@ let exprs t =
        (List.concat_map flatten t.constraints)
 
 let show_constr = function
-  | Le { name; lhs; rhs; _ } | Eq { name; lhs; rhs; _ } as c ->
+  | (Le { name; lhs; rhs; _ } | Eq { name; lhs; rhs; _ }) as c ->
       let op = match c with Le _ -> "<=" | _ -> "==" in
       let label = match name with Some n -> n ^ ": " | None -> "" in
       Printf.sprintf "%s%s %s %s" label (Expr.show lhs) op (Expr.show rhs)
   | All _ -> ""
 
 let pp ppf t =
-  let sense = match t.sense with Minimize -> "minimize" | Maximize -> "maximize" in
+  let sense =
+    match t.sense with Minimize -> "minimize" | Maximize -> "maximize"
+  in
   Format.fprintf ppf "@[<v>%s  %s" sense (Expr.show t.objective);
   (match List.concat_map flatten t.constraints with
   | [] -> ()

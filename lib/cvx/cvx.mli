@@ -2,13 +2,13 @@
     constraint is checked by the type checker.
 
     {[
-      let lasso a b lam =
-        let open Cvx in
-        let open Syntax in
-        let x = var ~name:"x" 10 in
-        minimize
-          (sum_squares ((mat a *@ x) - vec b) + (nonneg lam * norm1 x))
-          ~subject_to:[ sum x ==. 1.; x >=. 0. ]
+    let lasso a b lam =
+      let open Cvx in
+      let open Syntax in
+      let x = var ~name:"x" 10 in
+      minimize
+        (sum_squares ((mat a *@ x) - vec b) + (nonneg lam * norm1 x))
+        ~subject_to:[ sum x ==. 1.; x >=. 0. ]
     ]} *)
 
 module Sparse = Sparse
@@ -24,10 +24,10 @@ type no
 type (+'cvx, +'ccv) t
 (** An expression: a vector of some dimension, where a scalar has dimension 1.
 
-    The two parameters record curvature. ['cvx] is [yes] when the expression
-    may be used where a convex one is required, ['ccv] likewise for concave.
-    An affine expression leaves both open. A curvature mistake is a type
-    error: [no] where [yes] was expected. *)
+    The two parameters record curvature. ['cvx] is [yes] when the expression may
+    be used where a convex one is required, ['ccv] likewise for concave. An
+    affine expression leaves both open. A curvature mistake is a type error:
+    [no] where [yes] was expected. *)
 
 type (+'cvx, +'ccv) expr = ('cvx, 'ccv) t
 (** The same type, for use where [t] names something else. *)
@@ -41,8 +41,8 @@ val vec : float array -> (_, _) t
 val const : float -> (_, _) t
 
 val param : string -> int -> (_, _) t
-(** A named placeholder of the given dimension. Its value is given at
-    {!solve}, so a compiled problem can be solved again with new data. *)
+(** A named placeholder of the given dimension. Its value is given at {!solve},
+    so a compiled problem can be solved again with new data. *)
 
 val affine : (yes, yes) t -> (_, _) t
 (** Restores the open type of an affine expression. A function parameter or
@@ -94,8 +94,8 @@ val psd : float array array -> Psd.t
 type mat
 
 val mat : float array array -> mat
-(** A dense matrix. Every entry is kept, zeros included, so two matrices of
-    the same shape give compiled programs with the same sparsity pattern.
+(** A dense matrix. Every entry is kept, zeros included, so two matrices of the
+    same shape give compiled programs with the same sparsity pattern.
 
     @raise Invalid_argument on an empty, ragged or non-finite matrix. *)
 
@@ -104,9 +104,9 @@ val sparse : Sparse.Csc.t -> mat
 
 (** {2 Arithmetic}
 
-    Operands of [add] and [sub] must have the same dimension, or one of them
-    is a scalar and is broadcast. Any other mismatch raises
-    [Invalid_argument] naming both operands. *)
+    Operands of [add] and [sub] must have the same dimension, or one of them is
+    a scalar and is broadcast. Any other mismatch raises [Invalid_argument]
+    naming both operands. *)
 
 val add : ('x, 'v) t -> ('x, 'v) t -> ('x, 'v) t
 val sub : ('x, 'v) t -> ('v, 'x) t -> ('x, 'v) t
@@ -160,9 +160,9 @@ val quad_over_lin : (yes, yes) t -> (_, yes) t -> (_, no) t
     numerator it is the reciprocal: [quad_over_lin (const 1.) y] is [1 / y]. *)
 
 val rel_entr : (yes, yes) t -> (yes, yes) t -> (_, no) t
-(** [rel_entr x y] is [x log (x / y)] entry by entry, for [x ≥ 0] and
-    [y > 0]. Convex in the pair. A scalar argument is repeated to the length
-    of the other. *)
+(** [rel_entr x y] is [x log (x / y)] entry by entry, for [x ≥ 0] and [y > 0].
+    Convex in the pair. A scalar argument is repeated to the length of the
+    other. *)
 
 val exp : (yes, _) t -> (_, no) t
 (** Elementwise. *)
@@ -178,16 +178,15 @@ val power_abs : (yes, yes) t -> float -> (_, no) t
     @raise Invalid_argument if [p < 1] or [p] is not finite. *)
 
 val inv_power : (_, yes) t -> float -> (_, no) t
-(** [inv_power x p] is [x^(-p)] elementwise for [p > 0], on [x > 0].
-    Decreasing, so it accepts a concave argument. [inv_power x 1.] is
-    [1 / x].
+(** [inv_power x p] is [x^(-p)] elementwise for [p > 0], on [x > 0]. Decreasing,
+    so it accepts a concave argument. [inv_power x 1.] is [1 / x].
 
     @raise Invalid_argument if [p] is not positive and finite. *)
 
 val power_pos : (yes, _) t -> float -> (_, no) t
-(** [power_pos x p] is [max(x, 0)^p] elementwise for [p ≥ 1]. Nondecreasing,
-    so it accepts a convex argument: a power of a convex expression that is
-    not negative is written with it.
+(** [power_pos x p] is [max(x, 0)^p] elementwise for [p ≥ 1]. Nondecreasing, so
+    it accepts a convex argument: a power of a convex expression that is not
+    negative is written with it.
 
     @raise Invalid_argument if [p < 1] or [p] is not finite. *)
 
@@ -272,7 +271,6 @@ module Sym : sig
   val sub : t -> t -> t
   val neg : t -> t
   val scale : float -> t -> t
-
   val get : t -> int -> int -> (_, _) expr
   val diag : t -> (_, _) expr
   val trace : t -> (_, _) expr
@@ -292,14 +290,14 @@ val lambda_max : Sym.t -> (yes, no) t
 (** The largest eigenvalue. Convex. *)
 
 val log_det : Sym.t -> (no, yes) t
-(** The logarithm of the determinant, on positive definite matrices.
-    Concave. *)
+(** The logarithm of the determinant, on positive definite matrices. Concave. *)
 
 (** {1 Solving} *)
 
 type error =
   | Unsupported of string
-      (** The problem cannot be compiled, or the solver lacks a cone it needs. *)
+      (** The problem cannot be compiled, or the solver lacks a cone it needs.
+      *)
   | Missing_parameter of string
   | Invalid_parameter of string
   | Invalid_warm_start of string
@@ -307,15 +305,15 @@ type error =
       (** The constraints the solver's certificate of infeasibility uses, by
           name, or as written for one without a name, preceded by
           ["the domain of the objective"] when the objective is part of the
-          reason (as in maximizing [log x] subject to [x <= -1]). The list is
-          as accurate as the certificate: a solver may include a constraint
-          that plays no part, and where the certificate leaves a variable
-          unaccounted for, every constraint on that variable is listed. Empty
-          when the solver gives no certificate. *)
+          reason (as in maximizing [log x] subject to [x <= -1]). The list is as
+          accurate as the certificate: a solver may include a constraint that
+          plays no part, and where the certificate leaves a variable unaccounted
+          for, every constraint on that variable is listed. Empty when the
+          solver gives no certificate. *)
   | Unbounded
   | Iteration_limit
-      (** The solver stopped before meeting its tolerances. SCS reports this
-          for every result it marks inaccurate. *)
+      (** The solver stopped before meeting its tolerances. SCS reports this for
+          every result it marks inaccurate. *)
   | Solver_failed of string
 
 val error_to_string : error -> string
@@ -381,22 +379,20 @@ module Solution : sig
   val objective : t -> float
 
   val dual : t -> Constraint.t -> float array
-  (** The multiplier of a single constraint, one entry per row, for the
-      problem read as a minimization. Nonnegative for an inequality. Loosening
-      [a <= b] or [a == b] to [a <= b + d] changes the optimal value at rate
-      [-dual].
+  (** The multiplier of a single constraint, one entry per row, for the problem
+      read as a minimization. Nonnegative for an inequality. Loosening [a <= b]
+      or [a == b] to [a <= b + d] changes the optimal value at rate [-dual].
 
-      @raise Invalid_argument
-        for a group, or a constraint the problem lacks. *)
+      @raise Invalid_argument for a group, or a constraint the problem lacks. *)
 
   val status : t -> Solver.status
   val solver : t -> string
 
   val with_values : t -> ((yes, yes) expr * float array) list -> t
-  (** The solution with the given variables at the given values and
-      everything else as it was: a starting point for {!solve}'s
-      [?warm_start] that is better than the last solution when it is known
-      how the next one will differ, such as a plan moved one period on.
+  (** The solution with the given variables at the given values and everything
+      else as it was: a starting point for {!solve}'s [?warm_start] that is
+      better than the last solution when it is known how the next one will
+      differ, such as a plan moved one period on.
 
       @raise Invalid_argument
         if an expression is not a variable of the problem, or the number of

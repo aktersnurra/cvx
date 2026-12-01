@@ -20,7 +20,9 @@ let affine e = e
 let var_seq ?name n dim =
   if n < 1 then fail "var_seq: length %d" n;
   Array.init n (fun i ->
-      Expr.var ?name:(Option.map (fun s -> Printf.sprintf "%s[%d]" s i) name) dim)
+      Expr.var
+        ?name:(Option.map (fun s -> Printf.sprintf "%s[%d]" s i) name)
+        dim)
 
 let get seq i =
   if i < 0 || i >= Array.length seq then
@@ -79,15 +81,20 @@ let mat m =
       {
         name = "A";
         ncols = csc.ncols;
-        rows = Array.map (fun row -> List.mapi (fun j v -> (j, v)) (Array.to_list row)) m;
+        rows =
+          Array.map
+            (fun row -> List.mapi (fun j v -> (j, v)) (Array.to_list row))
+            m;
       }
 
 let add = Expr.add
 let sub = Expr.sub
 let neg = Expr.neg
 let scale = Expr.scale
+
 let scale_nonneg (k : Nonneg.t) e =
   match k with Value v -> Expr.scale v e | Param p -> Expr.scale_param p e
+
 let mul m e = Expr.mul_rows ~name:m.name ~ncols:m.ncols m.rows e
 let dot = Expr.dot
 let dot_param = Expr.dot_param
@@ -179,7 +186,11 @@ module Sym0 = struct
     let n = Array.length m in
     if n = 0 || Array.exists (fun row -> Array.length row <> n) m then
       fail "Sym.const: the matrix is not square";
-    let scale = Array.fold_left (Array.fold_left (fun s v -> Float.max s (Float.abs v))) 0.0 m in
+    let scale =
+      Array.fold_left
+        (Array.fold_left (fun s v -> Float.max s (Float.abs v)))
+        0.0 m
+    in
     for i = 0 to n - 1 do
       for j = 0 to i - 1 do
         if not (Float.abs (m.(i).(j) -. m.(j).(i)) <= 1e-12 *. scale) then
@@ -201,7 +212,8 @@ module Sym0 = struct
       for i = n - 1 downto j do
         let (e : Expr.t) = f i j in
         if e.dim <> 1 then
-          fail "Sym.init: entry (%d, %d), %s, is not a scalar" i j (Expr.describe e);
+          fail "Sym.init: entry (%d, %d), %s, is not a scalar" i j
+            (Expr.describe e);
         entries := e :: !entries
       done
     done;
@@ -230,8 +242,11 @@ module Sym0 = struct
   let linear t name rows =
     Expr.mul_rows ~name ~ncols:(Cone_program.triangle t.n) rows t.lower
 
-  let diag t = linear t "diag" (Array.init t.n (fun i -> [ (index t.n i i, 1.0) ]))
-  let trace t = linear t "tr" [| List.init t.n (fun i -> (index t.n i i, 1.0)) |]
+  let diag t =
+    linear t "diag" (Array.init t.n (fun i -> [ (index t.n i i, 1.0) ]))
+
+  let trace t =
+    linear t "tr" [| List.init t.n (fun i -> (index t.n i i, 1.0)) |]
 
   let entries t =
     linear t "vec"
@@ -240,13 +255,16 @@ module Sym0 = struct
            [ (index t.n (Int.max i j) (Int.min i j), 1.0) ]))
 
   let dot c t =
-    if Array.length c <> t.n || Array.exists (fun row -> Array.length row <> t.n) c
+    if
+      Array.length c <> t.n
+      || Array.exists (fun row -> Array.length row <> t.n) c
     then fail "Sym.dot: the matrix is not %d x %d" t.n t.n;
     let row = ref [] in
     for j = t.n - 1 downto 0 do
       for i = t.n - 1 downto j do
         let coeff = if i = j then c.(i).(i) else c.(i).(j) +. c.(j).(i) in
-        if not (Float.is_finite coeff) then fail "Sym.dot: an entry is not finite";
+        if not (Float.is_finite coeff) then
+          fail "Sym.dot: an entry is not finite";
         row := (index t.n i j, coeff) :: !row
       done
     done;
@@ -293,8 +311,12 @@ let problem sense subject_to (objective : Expr.t) : Problem.t =
     fail "the objective %s is not a scalar" (Expr.describe objective);
   { sense; objective; constraints = subject_to }
 
-let minimize ?(subject_to = []) objective = problem Minimize subject_to objective
-let maximize ?(subject_to = []) objective = problem Maximize subject_to objective
+let minimize ?(subject_to = []) objective =
+  problem Minimize subject_to objective
+
+let maximize ?(subject_to = []) objective =
+  problem Maximize subject_to objective
+
 let pp = Problem.pp
 
 type error =
@@ -348,7 +370,8 @@ end
 
 let lookup_param (bindings : Param.binding list) (p : Expr.param) =
   List.find_map
-    (fun ((q : Expr.param), values) -> if q.id = p.id then Some values else None)
+    (fun ((q : Expr.param), values) ->
+      if q.id = p.id then Some values else None)
     bindings
 
 let evaluate ?(params = []) e =
@@ -400,7 +423,8 @@ let compile ~solver:((module S) : Solver.t) problem =
         match S.setup canon.program with
         | Error msg -> Error (Solver_failed msg)
         | Ok work ->
-            Ok (Compiled.Compiled { problem; canon; solver = (module S); work }))
+            Ok (Compiled.Compiled { problem; canon; solver = (module S); work })
+      )
 
 module Solution = struct
   type t = {
@@ -436,7 +460,8 @@ module Solution = struct
     | Le { id; _ } | Eq { id; _ } -> (
         match List.assoc_opt id t.canon.duals with
         | Some (first, len) -> Array.sub t.raw.y first len
-        | None -> fail "Solution.dual: the constraint is not part of the problem")
+        | None ->
+            fail "Solution.dual: the constraint is not part of the problem")
 
   let status t = t.raw.status
   let solver t = t.solver
@@ -447,23 +472,28 @@ module Solution = struct
       (fun ((e : Expr.t), values) ->
         match e.node with
         | Var v -> (
-            match List.find_opt (fun ((u : Expr.var), _) -> u.id = v.id) t.canon.vars with
+            match
+              List.find_opt
+                (fun ((u : Expr.var), _) -> u.id = v.id)
+                t.canon.vars
+            with
             | None ->
-                fail "Solution.with_values: variable %s is not part of the problem"
+                fail
+                  "Solution.with_values: variable %s is not part of the problem"
                   (Expr.var_name v)
             | Some (_, offset) ->
                 if Array.length values <> v.dim then
-                  fail "Solution.with_values: %d values for %s" (Array.length values)
-                    (Expr.describe e);
+                  fail "Solution.with_values: %d values for %s"
+                    (Array.length values) (Expr.describe e);
                 Array.blit values 0 x offset v.dim)
-        | _ -> fail "Solution.with_values: %s is not a variable" (Expr.describe e))
+        | _ ->
+            fail "Solution.with_values: %s is not a variable" (Expr.describe e))
       assignments;
     { t with raw = { t.raw with x } }
 end
 
 (* A multiplier this far below the largest one is taken to be zero. *)
 let certificate_tolerance = 1e-6
-
 let objective_domain = "the domain of the objective"
 
 (* The constraints the certificate y uses, in problem order. A certificate has
@@ -473,7 +503,9 @@ let objective_domain = "the domain of the objective"
    column is then counted, since any of them may be the missing one. *)
 let conflicting (problem : Problem.t) (canon : Canon.t) ~(a : Sparse.Csc.t) y =
   let largest = Array.fold_left (fun m v -> Float.max m (Float.abs v)) 0.0 y in
-  let weighty = Array.map (fun v -> Float.abs v > certificate_tolerance *. largest) y in
+  let weighty =
+    Array.map (fun v -> Float.abs v > certificate_tolerance *. largest) y
+  in
   let used = Array.copy weighty in
   for j = 0 to a.ncols - 1 do
     let sum = ref 0.0 and size = ref 0.0 in
@@ -490,14 +522,17 @@ let conflicting (problem : Problem.t) (canon : Canon.t) ~(a : Sparse.Csc.t) y =
     if Float.abs !sum > 0.5 *. !size then rows (fun i _ -> used.(i) <- true)
   done;
   let owners = Hashtbl.create 8 in
-  Array.iteri (fun i u -> if u then Hashtbl.replace owners canon.owners.(i) ()) used;
+  Array.iteri
+    (fun i u -> if u then Hashtbl.replace owners canon.owners.(i) ())
+    used;
   (if Hashtbl.mem owners Canon.objective_owner then [ objective_domain ] else [])
   @ (List.concat_map Problem.flatten problem.constraints
     |> List.filter_map (fun (c : Problem.constr) ->
-           match c with
-           | Le { id; name; _ } | Eq { id; name; _ } when Hashtbl.mem owners id ->
-               Some (Option.value name ~default:(Problem.show_constr c))
-           | _ -> None))
+        match c with
+        | (Le { id; name; _ } | Eq { id; name; _ }) when Hashtbl.mem owners id
+          ->
+            Some (Option.value name ~default:(Problem.show_constr c))
+        | _ -> None))
 
 module Problem = struct
   type t = Problem.t
@@ -509,7 +544,9 @@ let solve ?warm_start ?(params = []) (Compiled.Compiled c) =
   let (module S) = c.solver in
   let canon = c.canon in
   let* () =
-    match List.find_opt (fun p -> lookup_param params p = None) canon.params with
+    match
+      List.find_opt (fun p -> lookup_param params p = None) canon.params
+    with
     | Some p -> Error (Missing_parameter p.name)
     | None -> Ok ()
   in

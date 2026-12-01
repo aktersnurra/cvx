@@ -22,7 +22,9 @@ let () =
   in
   Format.printf "%a@.@." Cvx.pp (problem 1.0);
   (* No second-order cone is needed, so OSQP is chosen. *)
-  let solver = Cvx.Solver.first_supported [ Cvx_osqp.solver (); Cvx_scs.solver () ] in
+  let solver =
+    Cvx.Solver.first_supported [ Cvx_osqp.solver (); Cvx_scs.solver () ]
+  in
   List.iter
     (fun lam ->
       match Result.bind (Cvx.compile ~solver (problem lam)) Cvx.solve with
@@ -31,6 +33,7 @@ let () =
           Printf.printf "lambda = %4.1f  objective = %.4f  x = [%s]  (%s)\n" lam
             (Cvx.Solution.objective sol)
             (String.concat "; "
-               (Array.to_list (Array.map (Printf.sprintf "%.3f") (Cvx.Solution.value sol x))))
+               (Array.to_list
+                  (Array.map (Printf.sprintf "%.3f") (Cvx.Solution.value sol x))))
             (Cvx.Solution.solver sol))
     [ 0.0; 1.0; 5.0 ]

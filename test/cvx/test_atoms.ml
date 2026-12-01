@@ -23,8 +23,10 @@ let has_claimed_shape (atom : Atoms.t) (num : Atoms.numeric) tc =
   let chord = 0.5 *. (fx +. fy) in
   note tc (Printf.sprintf "f(x) = %g, f(y) = %g, f(mid) = %g" fx fy fm);
   match atom.shape with
-  | Convex -> require tc ~msg:"not midpoint convex" (fm <= chord +. slack fx fy fm)
-  | Concave -> require tc ~msg:"not midpoint concave" (fm >= chord -. slack fx fy fm)
+  | Convex ->
+      require tc ~msg:"not midpoint convex" (fm <= chord +. slack fx fy fm)
+  | Concave ->
+      require tc ~msg:"not midpoint concave" (fm >= chord -. slack fx fy fm)
   | Affine -> ()
 
 let has_claimed_monotonicity (atom : Atoms.t) (num : Atoms.numeric) tc =
@@ -46,12 +48,21 @@ let has_claimed_monotonicity (atom : Atoms.t) (num : Atoms.numeric) tc =
 (* The two matrix atoms, on generated symmetric matrices. *)
 
 let symmetric tc label n =
-  let g = Gen.matrix ~label tc ~elements:(floats ~min_value:(-3.) ~max_value:3. ()) ~nrows:n ~ncols:n in
-  Array.init n (fun i -> Array.init n (fun j -> 0.5 *. (g.(i).(j) +. g.(j).(i))))
+  let g =
+    Gen.matrix ~label tc
+      ~elements:(floats ~min_value:(-3.) ~max_value:3. ())
+      ~nrows:n ~ncols:n
+  in
+  Array.init n (fun i ->
+      Array.init n (fun j -> 0.5 *. (g.(i).(j) +. g.(j).(i))))
 
 (* G G' + I, which is positive definite. *)
 let positive_definite tc label n =
-  let g = Gen.matrix ~label tc ~elements:(floats ~min_value:(-3.) ~max_value:3. ()) ~nrows:n ~ncols:n in
+  let g =
+    Gen.matrix ~label tc
+      ~elements:(floats ~min_value:(-3.) ~max_value:3. ())
+      ~nrows:n ~ncols:n
+  in
   Array.init n (fun i ->
       Array.init n (fun j ->
           let acc = ref (if i = j then 1.0 else 0.0) in
@@ -68,7 +79,8 @@ let lambda_max_is_convex tc =
   let a = symmetric tc "a" n and b = symmetric tc "b" n in
   let fa = at Cvx.lambda_max a and fb = at Cvx.lambda_max b in
   let fm = at Cvx.lambda_max (midpoint a b) in
-  require tc ~msg:"not midpoint convex" (fm <= (0.5 *. (fa +. fb)) +. slack fa fb fm)
+  require tc ~msg:"not midpoint convex"
+    (fm <= (0.5 *. (fa +. fb)) +. slack fa fb fm)
 
 (* The largest eigenvalue is the largest value of v'Av over unit vectors v,
    and the eigenvalues sum to the trace. *)
@@ -85,20 +97,27 @@ let lambda_max_bounds tc =
       vav := !vav +. (v.(i) *. a.(i).(j) *. v.(j))
     done
   done;
-  require tc ~msg:"below a Rayleigh quotient" (!vav <= (top *. vv) +. slack !vav top vv);
+  require tc ~msg:"below a Rayleigh quotient"
+    (!vav <= (top *. vv) +. slack !vav top vv);
   require tc ~msg:"below the mean eigenvalue"
     (top >= (!trace /. float_of_int n) -. slack top !trace 0.0);
   (* Shifting by the identity shifts every eigenvalue. *)
-  let shifted = Array.mapi (fun i row -> Array.mapi (fun j x -> if i = j then x +. 2.0 else x) row) a in
+  let shifted =
+    Array.mapi
+      (fun i row -> Array.mapi (fun j x -> if i = j then x +. 2.0 else x) row)
+      a
+  in
   let top' = at Cvx.lambda_max shifted in
-  require tc ~msg:"shift" (Float.abs (top' -. top -. 2.0) <= 1e-8 *. (1.0 +. Float.abs top))
+  require tc ~msg:"shift"
+    (Float.abs (top' -. top -. 2.0) <= 1e-8 *. (1.0 +. Float.abs top))
 
 let log_det_is_concave tc =
   let n = draw tc ~label:"n" (integers ~min_value:1 ~max_value:4 ()) in
   let a = positive_definite tc "a" n and b = positive_definite tc "b" n in
   let fa = at Cvx.log_det a and fb = at Cvx.log_det b in
   let fm = at Cvx.log_det (midpoint a b) in
-  require tc ~msg:"not midpoint concave" (fm >= (0.5 *. (fa +. fb)) -. slack fa fb fm)
+  require tc ~msg:"not midpoint concave"
+    (fm >= (0.5 *. (fa +. fb)) -. slack fa fb fm)
 
 (* det (c A) = c^n det A, and a diagonal matrix has the product of its
    diagonal as determinant. *)
@@ -109,12 +128,16 @@ let log_det_scales tc =
   let fa = at Cvx.log_det a in
   let fc = at Cvx.log_det (Array.map (Array.map (fun x -> c *. x)) a) in
   let expected = fa +. (float_of_int n *. Float.log c) in
-  require tc ~msg:"scaling" (Float.abs (fc -. expected) <= 1e-8 *. (1.0 +. Float.abs expected));
+  require tc ~msg:"scaling"
+    (Float.abs (fc -. expected) <= 1e-8 *. (1.0 +. Float.abs expected));
   let d = point tc "d" Positive n in
-  let diagonal = Array.init n (fun i -> Array.init n (fun j -> if i = j then d.(i) else 0.0)) in
+  let diagonal =
+    Array.init n (fun i -> Array.init n (fun j -> if i = j then d.(i) else 0.0))
+  in
   let sum_logs = Array.fold_left (fun acc x -> acc +. Float.log x) 0.0 d in
   require tc ~msg:"diagonal"
-    (Float.abs (at Cvx.log_det diagonal -. sum_logs) <= 1e-9 *. (1.0 +. Float.abs sum_logs))
+    (Float.abs (at Cvx.log_det diagonal -. sum_logs)
+    <= 1e-9 *. (1.0 +. Float.abs sum_logs))
 
 let () =
   let property f () = run_hegel_test f in
@@ -125,7 +148,8 @@ let () =
           (fun num ->
             ( atom.name,
               [
-                Alcotest.test_case "shape" `Quick (property (has_claimed_shape atom num));
+                Alcotest.test_case "shape" `Quick
+                  (property (has_claimed_shape atom num));
                 Alcotest.test_case "monotonicity" `Quick
                   (property (has_claimed_monotonicity atom num));
               ] ))

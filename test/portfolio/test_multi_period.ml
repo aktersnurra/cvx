@@ -44,7 +44,8 @@ let sigma = Cvx.psd [| [| 4.; 1. |]; [| 1.; 2. |] |]
 (* Maximize mu'w - g w'Sigma w with 1'w = 1: w = inverse (mu - l 1) / 2g
    with l = (1' inverse mu - 2g) / (1' inverse 1). *)
 let mean_variance g mu =
-  let a0 = ((2. *. mu.(0)) -. mu.(1)) /. 7. and a1 = ((4. *. mu.(1)) -. mu.(0)) /. 7. in
+  let a0 = ((2. *. mu.(0)) -. mu.(1)) /. 7.
+  and a1 = ((4. *. mu.(1)) -. mu.(0)) /. 7. in
   let l = (a0 +. a1 -. (2. *. g)) *. 7. /. 4. in
   [| (a0 -. (l /. 7.)) /. (2. *. g); (a1 -. (3. *. l /. 7.)) /. (2. *. g) |]
 
@@ -56,10 +57,13 @@ let test_periods_separate () =
   let m =
     Multi_period.create ~assets:2 ~horizon:3
       ~penalty:(fun ~period ~weights ~trades:_ ->
-        Cvx.scale_nonneg (Cvx.nonneg gammas.(period)) (Risk.variance sigma weights))
+        Cvx.scale_nonneg
+          (Cvx.nonneg gammas.(period))
+          (Risk.variance sigma weights))
       ()
   in
-  close_arr "the formula at (0.1, 0.2)" [| 0.2375; 0.7625 |] (mean_variance 1. forecasts.(0));
+  close_arr "the formula at (0.1, 0.2)" [| 0.2375; 0.7625 |]
+    (mean_variance 1. forecasts.(0));
   List.iter
     (fun (name, solver) ->
       let sol = solved solver m ~holdings:[| 0.5; 0.5 |] ~forecasts in
@@ -78,26 +82,47 @@ let test_periods_separate () =
    only 0.015 to come the two periods together earn 0.016, and nothing is
    traded. *)
 let test_looking_ahead () =
-  let trading ~period:_ ~weights:_ ~trades = Cost.linear ~rate:[| 0.01; 0.01 |] trades in
+  let trading ~period:_ ~weights:_ ~trades =
+    Cost.linear ~rate:[| 0.01; 0.01 |] trades
+  in
   let long_only ~period:_ ~weights ~trades:_ = [ Limit.long_only weights ] in
-  let m horizon = Multi_period.create ~assets:2 ~horizon ~penalty:trading ~limits:long_only () in
+  let m horizon =
+    Multi_period.create ~assets:2 ~horizon ~penalty:trading ~limits:long_only ()
+  in
   let cash = [| 0.; 1. |] in
   List.iter
     (fun (name, solver) ->
       let two = m 2 in
-      let sol = solved solver two ~holdings:cash ~forecasts:[| [| 0.001; 0. |]; [| 0.05; 0. |] |] in
-      close_plan (name ^ ", worth moving") [| [| 1.; 0. |]; [| 1.; 0. |] |] (Multi_period.plan two sol);
-      close_arr (name ^ ", the trade") [| 1.; -1. |] (Multi_period.first_trade two sol))
+      let sol =
+        solved solver two ~holdings:cash
+          ~forecasts:[| [| 0.001; 0. |]; [| 0.05; 0. |] |]
+      in
+      close_plan (name ^ ", worth moving")
+        [| [| 1.; 0. |]; [| 1.; 0. |] |]
+        (Multi_period.plan two sol);
+      close_arr (name ^ ", the trade") [| 1.; -1. |]
+        (Multi_period.first_trade two sol))
     both;
   (* Nothing is traded in these two: see the note on OSQP. *)
   List.iter
     (fun (name, solver) ->
       let two = m 2 in
-      let sol = solved solver two ~holdings:cash ~forecasts:[| [| 0.001; 0. |]; [| 0.015; 0. |] |] in
-      close_plan (name ^ ", not worth moving") [| cash; cash |] (Multi_period.plan two sol);
+      let sol =
+        solved solver two ~holdings:cash
+          ~forecasts:[| [| 0.001; 0. |]; [| 0.015; 0. |] |]
+      in
+      close_plan
+        (name ^ ", not worth moving")
+        [| cash; cash |]
+        (Multi_period.plan two sol);
       let one = m 1 in
-      let sol = solved solver one ~holdings:cash ~forecasts:[| [| 0.001; 0. |] |] in
-      close_plan (name ^ ", one period at a time") [| cash |] (Multi_period.plan one sol))
+      let sol =
+        solved solver one ~holdings:cash ~forecasts:[| [| 0.001; 0. |] |]
+      in
+      close_plan
+        (name ^ ", one period at a time")
+        [| cash |]
+        (Multi_period.plan one sol))
     conic
 
 (* One period ahead is the single-period problem. *)
@@ -115,13 +140,16 @@ let test_one_period () =
   let w = var 2 in
   let single =
     maximize
-      (Return.expected mu w - (nonneg 1. * Risk.variance sigma w)
+      (Return.expected mu w
+      - (nonneg 1. * Risk.variance sigma w)
       - Cost.quadratic ~rate (w - vec holdings))
       ~subject_to:[ Limit.budget w ]
   in
   List.iter
     (fun (name, solver) ->
-      let expected = Solution.value (compile ~solver single |> ok |> solve |> ok) w in
+      let expected =
+        Solution.value (compile ~solver single |> ok |> solve |> ok) w
+      in
       let sol = solved solver m ~holdings ~forecasts:[| mu |] in
       close_plan name [| expected |] (Multi_period.plan m sol))
     both
@@ -135,7 +163,9 @@ let test_receding_horizon () =
       (Cost.quadratic ~rate:[| 0.5; 0.5 |] trades)
   in
   let create () = Multi_period.create ~assets:2 ~horizon:3 ~penalty () in
-  let forecast step = [| 0.1 +. (0.05 *. float_of_int step); 0.2 -. (0.03 *. float_of_int step) |] in
+  let forecast step =
+    [| 0.1 +. (0.05 *. float_of_int step); 0.2 -. (0.03 *. float_of_int step) |]
+  in
   List.iter
     (fun (name, solver) ->
       let m = create () in
@@ -154,7 +184,8 @@ let test_receding_horizon () =
         let reference = solved solver fresh ~holdings:!holdings ~forecasts in
         close_plan
           (Printf.sprintf "%s, step %d" name step)
-          (Multi_period.plan fresh reference) (Multi_period.plan m sol);
+          (Multi_period.plan fresh reference)
+          (Multi_period.plan m sol);
         previous := Some sol;
         holdings := (Multi_period.plan m sol).(0)
       done)
@@ -164,15 +195,19 @@ let test_receding_horizon () =
    what was planned for the second period is now the first, and the last
    period is repeated. *)
 let test_shifted () =
-  let m = Multi_period.create ~assets:2 ~horizon:3 ~penalty:(fun ~period:_ ~weights ~trades:_ ->
-              Risk.variance sigma weights) () in
+  let m =
+    Multi_period.create ~assets:2 ~horizon:3
+      ~penalty:(fun ~period:_ ~weights ~trades:_ -> Risk.variance sigma weights)
+      ()
+  in
   let sol =
     solved scs m ~holdings:[| 0.5; 0.5 |]
       ~forecasts:[| [| 0.1; 0.2 |]; [| 0.2; 0.1 |]; [| 0.; 0.3 |] |]
   in
   let plan = Multi_period.plan m sol in
   Alcotest.(check (array (array (float 0.))))
-    "moved on" [| plan.(1); plan.(2); plan.(2) |]
+    "moved on"
+    [| plan.(1); plan.(2); plan.(2) |]
     (Multi_period.plan m (Multi_period.shifted m sol))
 
 (* A target for the end of the horizon, and limits by period. *)
@@ -180,11 +215,15 @@ let test_limits () =
   let target = [| 0.3; 0.7 |] in
   let limits ~period ~weights ~trades =
     Limit.turnover trades ~at_most:0.1
-    :: (if period = 2 then [ Cvx.Constraint.named "target" (Cvx.eq weights (Cvx.vec target)) ] else [])
+    ::
+    (if period = 2 then
+       [ Cvx.Constraint.named "target" (Cvx.eq weights (Cvx.vec target)) ]
+     else [])
   in
   let m =
     Multi_period.create ~assets:2 ~horizon:3
-      ~penalty:(fun ~period:_ ~weights:_ ~trades -> Cost.quadratic ~rate:[| 1.; 1. |] trades)
+      ~penalty:(fun ~period:_ ~weights:_ ~trades ->
+        Cost.quadratic ~rate:[| 1.; 1. |] trades)
       ~limits ()
   in
   let flat = [| [| 0.; 0. |]; [| 0.; 0. |]; [| 0.; 0. |] |] in
@@ -192,20 +231,24 @@ let test_limits () =
   List.iter
     (fun (name, solver) ->
       let sol = solved solver m ~holdings:[| 0.6; 0.4 |] ~forecasts:flat in
-      close_plan name [| [| 0.5; 0.5 |]; [| 0.4; 0.6 |]; target |] (Multi_period.plan m sol))
+      close_plan name
+        [| [| 0.5; 0.5 |]; [| 0.4; 0.6 |]; target |]
+        (Multi_period.plan m sol))
     both;
   (* From (0.7, 0.3) it cannot be done, and the report says what is in the
      way. *)
   match
     Cvx.compile ~solver:scs (Multi_period.problem m)
     |> ok
-    |> Cvx.solve ~params:(Multi_period.bind m ~holdings:[| 0.7; 0.3 |] ~forecasts:flat)
+    |> Cvx.solve
+         ~params:(Multi_period.bind m ~holdings:[| 0.7; 0.3 |] ~forecasts:flat)
   with
   | Error (Infeasible names) ->
       List.iter
         (fun name ->
-          Alcotest.(check bool) (name ^ " in " ^ String.concat "; " names) true
-            (List.mem name names))
+          Alcotest.(check bool)
+            (name ^ " in " ^ String.concat "; " names)
+            true (List.mem name names))
         [ "turnover"; "target" ]
   | _ -> Alcotest.fail "expected Infeasible"
 
@@ -219,13 +262,18 @@ let test_trade_direction () =
   List.iter
     (fun (name, solver) ->
       let sol =
-        solved solver m ~holdings:[| 0.5; 0.5 |] ~forecasts:[| [| 0.; 0.1 |]; [| 0.; 0.1 |] |]
+        solved solver m ~holdings:[| 0.5; 0.5 |]
+          ~forecasts:[| [| 0.; 0.1 |]; [| 0.; 0.1 |] |]
       in
-      close_plan name [| [| 0.4; 0.6 |]; [| 0.3; 0.7 |] |] (Multi_period.plan m sol);
-      close_arr (name ^ " first trade") [| -0.1; 0.1 |] (Multi_period.first_trade m sol))
+      close_plan name
+        [| [| 0.4; 0.6 |]; [| 0.3; 0.7 |] |]
+        (Multi_period.plan m sol);
+      close_arr (name ^ " first trade") [| -0.1; 0.1 |]
+        (Multi_period.first_trade m sol))
     both
 
-let raises f = match f () with _ -> false | exception Invalid_argument _ -> true
+let raises f =
+  match f () with _ -> false | exception Invalid_argument _ -> true
 
 let test_inputs () =
   let rejected name f = Alcotest.(check bool) name true (raises f) in

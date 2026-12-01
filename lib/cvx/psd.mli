@@ -7,8 +7,8 @@ val of_matrix : float array array -> t
 
     @raise Invalid_argument
       if the matrix is empty, not square, has an entry that is not finite, is
-      not symmetric, or is not positive semidefinite. Tolerances are relative
-      to the largest entry. *)
+      not symmetric, or is not positive semidefinite. Tolerances are relative to
+      the largest entry. *)
 
 val of_factor : ?diag:float array -> float array array -> t
 (** [of_factor ~diag f] is [fᵀf + diag], for a factor [f] with one row per

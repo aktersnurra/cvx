@@ -3,7 +3,12 @@
 let osqp =
   Cvx_osqp.solver
     ~settings:
-      { Cvx_osqp.default_settings with eps_abs = 1e-8; eps_rel = 1e-8; polishing = true }
+      {
+        Cvx_osqp.default_settings with
+        eps_abs = 1e-8;
+        eps_rel = 1e-8;
+        polishing = true;
+      }
     ()
 
 let scs =
@@ -17,7 +22,9 @@ let ok = function
   | Ok x -> x
   | Error e -> Alcotest.failf "unexpected error: %s" (Cvx.error_to_string e)
 
-let solve_with solver problem = Cvx.compile ~solver problem |> ok |> Cvx.solve |> ok
+let solve_with solver problem =
+  Cvx.compile ~solver problem |> ok |> Cvx.solve |> ok
+
 let close = Alcotest.(check (float 1e-4))
 let close_arr = Alcotest.(check (array (float 1e-4)))
 
@@ -61,9 +68,7 @@ let test_lp_maximize () =
   let open Syntax in
   let x = var 2 in
   let problem =
-    maximize
-      (dot [| 1.0; 2.0 |] x)
-      ~subject_to:[ sum x <=. 1.; x >=. 0. ]
+    maximize (dot [| 1.0; 2.0 |] x) ~subject_to:[ sum x <=. 1.; x >=. 0. ]
   in
   List.iter
     (fun (name, solver) ->
@@ -84,7 +89,14 @@ let lasso a b lam =
       ~subject_to:[ sum x ==. 1.; x >=. 0. ] )
 
 let test_lasso () =
-  let a = [| [| 1.0; 2.0; 0.0 |]; [| 0.0; 1.0; -1.0 |]; [| 3.0; 0.0; 1.0 |]; [| 1.0; 1.0; 1.0 |] |] in
+  let a =
+    [|
+      [| 1.0; 2.0; 0.0 |];
+      [| 0.0; 1.0; -1.0 |];
+      [| 3.0; 0.0; 1.0 |];
+      [| 1.0; 1.0; 1.0 |];
+    |]
+  in
   let b = [| 1.0; 0.5; 2.0; 1.0 |] in
   let x, problem = lasso a b 0.3 in
   let o = solve_with osqp problem and s = solve_with scs problem in
@@ -100,7 +112,8 @@ let mpc ~input_bound ~a ~b ~horizon:h =
   let u = var_seq ~name:"u" h 1 in
   let x0 = param "x0" 2 in
   let a = mat a and b = mat b in
-  let q = psd [| [| 1.0; 0.0 |]; [| 0.0; 1.0 |] |] and r = psd [| [| 0.1 |] |] in
+  let q = psd [| [| 1.0; 0.0 |]; [| 0.0; 1.0 |] |]
+  and r = psd [| [| 0.1 |] |] in
   ( x0,
     x,
     u,
@@ -128,11 +141,15 @@ let test_mpc_loop () =
     mpc ~input_bound:norm_inf ~a:dynamics_a ~b:dynamics_b ~horizon:h
   in
   let compiled = compile ~solver:osqp problem |> ok in
-  Alcotest.(check bool) "a QP" true (Cone_program.is_qp (Compiled.program compiled));
+  Alcotest.(check bool)
+    "a QP" true
+    (Cone_program.is_qp (Compiled.program compiled));
   let state = ref [| 1.0; -0.5 |] in
   let previous = ref None in
   for _ = 1 to 5 do
-    let sol = solve ?warm_start:!previous ~params:[ bind x0 !state ] compiled |> ok in
+    let sol =
+      solve ?warm_start:!previous ~params:[ bind x0 !state ] compiled |> ok
+    in
     previous := Some sol;
     let fresh =
       let open Syntax in
@@ -155,7 +172,8 @@ let test_mpc_loop () =
       let s = solve_with osqp p in
       (Solution.objective s, Solution.value s (get u' 0))
     in
-    close "objective matches a fresh compile" (fst fresh) (Solution.objective sol);
+    close "objective matches a fresh compile" (fst fresh)
+      (Solution.objective sol);
     close_arr "first input matches a fresh compile" (snd fresh)
       (Solution.value sol (get u 0));
     close_arr "starts at the given state" !state (Solution.value sol (get x 0));
@@ -169,14 +187,16 @@ let test_mpc_soc () =
   in
   (match compile ~solver:osqp problem with
   | Error (Unsupported msg) ->
-      Alcotest.(check bool) "names the cone" true
+      Alcotest.(check bool)
+        "names the cone" true
         (String.length msg > 0 && String.ends_with ~suffix:"needs" msg)
   | _ -> Alcotest.fail "OSQP accepted a second-order cone");
   let auto = Solver.first_supported [ osqp; scs ] in
   let compiled = compile ~solver:auto problem |> ok in
   Alcotest.(check string) "falls back to SCS" "SCS" (Compiled.solver compiled);
   let sol = solve ~params:[ bind x0 [| 5.0; 0.0 |] ] compiled |> ok in
-  Alcotest.(check bool) "input within its bound" true
+  Alcotest.(check bool)
+    "input within its bound" true
     (Float.abs (Solution.value sol (get u 0)).(0) <= 1.0 +. 1e-6)
 
 let test_missing_parameter () =
@@ -215,8 +235,9 @@ let test_parameter_in_objective () =
                  (dot values w - sum_squares w)
                  ~subject_to:[ sum w ==. 1.; w >=. 0. ])
           in
-          close_arr (name ^ " matches a fresh compile") (Solution.value fresh w)
-            (Solution.value sol w))
+          close_arr
+            (name ^ " matches a fresh compile")
+            (Solution.value fresh w) (Solution.value sol w))
         [ [| 0.1; 0.2; 0.3 |]; [| 3.0; 0.0; -1.0 |]; [| 0.0; 0.0; 0.0 |] ])
     both
 
@@ -226,16 +247,24 @@ let test_parameter_in_constraint_matrix () =
   let open Cvx in
   let open Syntax in
   let w = var 2 and mu = param "mu" 2 in
-  let problem = minimize (sum_squares w) ~subject_to:[ dot_param mu w >=. 1. ] in
+  let problem =
+    minimize (sum_squares w) ~subject_to:[ dot_param mu w >=. 1. ]
+  in
   List.iter
     (fun (name, solver) ->
       let compiled = compile ~solver problem |> ok in
       let previous = ref None in
       List.iter
         (fun (m : float array) ->
-          let sol = solve ?warm_start:previous.contents ~params:[ bind mu m ] compiled |> ok in
+          let sol =
+            solve ?warm_start:previous.contents ~params:[ bind mu m ] compiled
+            |> ok
+          in
           previous.contents <- Some sol;
-          let expected = Stdlib.(Array.map (fun v -> v /. ((m.(0) *. m.(0)) +. (m.(1) *. m.(1)))) m) in
+          let expected =
+            Stdlib.(
+              Array.map (fun v -> v /. ((m.(0) *. m.(0)) +. (m.(1) *. m.(1)))) m)
+          in
           close_arr name expected (Solution.value sol w))
         [ [| 1.0; 1.0 |]; [| 3.0; -4.0 |]; [| 0.0; 2.0 |]; [| 1.0; 1.0 |] ])
     both
@@ -258,7 +287,10 @@ let test_nonneg_parameter_in_objective () =
             Stdlib.(Array.map (fun m -> m /. (2.0 *. g)) mu)
             (Solution.value sol w);
           close (name ^ " objective")
-            Stdlib.(Array.fold_left (fun acc m -> acc +. (m *. m /. (4.0 *. g))) 0.0 mu)
+            Stdlib.(
+              Array.fold_left
+                (fun acc m -> acc +. (m *. m /. (4.0 *. g)))
+                0.0 mu)
             (Solution.objective sol))
         [ 0.5; 2.0; 1.0 ])
     both
@@ -270,12 +302,16 @@ let test_nonneg_parameter_in_constraint () =
   let open Syntax in
   let w = var 4 and gamma = Nonneg.param "gamma" in
   let compiled =
-    compile ~solver:scs (maximize (sum w) ~subject_to:[ gamma * norm2 w <=. 1. ]) |> ok
+    compile ~solver:scs
+      (maximize (sum w) ~subject_to:[ gamma * norm2 w <=. 1. ])
+    |> ok
   in
   List.iter
     (fun g ->
       let sol = solve ~params:[ Nonneg.bind gamma g ] compiled |> ok in
-      close_arr "w" (Array.make 4 Stdlib.(1.0 /. (g *. 2.0))) (Solution.value sol w))
+      close_arr "w"
+        (Array.make 4 Stdlib.(1.0 /. (g *. 2.0)))
+        (Solution.value sol w))
     [ 1.0; 4.0; 0.25 ]
 
 (* Cone atoms, one textbook problem each. *)
@@ -287,7 +323,8 @@ let test_norm2 () =
   let open Syntax in
   let x = var 2 in
   (* Distance from (3, 4) to the line x0 + x1 = 0. *)
-  close "distance" (7.0 /. Float.sqrt 2.0)
+  close "distance"
+    (7.0 /. Float.sqrt 2.0)
     (scalar_optimum
        (minimize (norm2 (x - vec [| 3.0; 4.0 |])) ~subject_to:[ sum x ==. 0. ]))
 
@@ -300,7 +337,9 @@ let test_exponential () =
   close "log" (Float.log 2.0)
     (scalar_optimum (maximize (log x) ~subject_to:[ x <=. 2. ]));
   let p = var 4 in
-  let sol = solve_with scs (maximize (sum (entr p)) ~subject_to:[ sum p ==. 1. ]) in
+  let sol =
+    solve_with scs (maximize (sum (entr p)) ~subject_to:[ sum p ==. 1. ])
+  in
   close "maximum entropy" (Float.log 4.0) (Solution.objective sol);
   close_arr "is uniform" (Array.make 4 0.25) (Solution.value sol p)
 
@@ -308,10 +347,13 @@ let test_power () =
   let open Cvx in
   let open Syntax in
   let x = var 1 in
-  close "x^3 on x >= 2" 8.0 (scalar_optimum (minimize (power x 3.0) ~subject_to:[ x >=. 2. ]));
+  close "x^3 on x >= 2" 8.0
+    (scalar_optimum (minimize (power x 3.0) ~subject_to:[ x >=. 2. ]));
   (* x^2.5 - 5x is least where 2.5 x^1.5 = 5. *)
   let sol = solve_with scs (minimize (power x 2.5 - (5.0 *. x))) in
-  close "stationary point" (Float.pow 2.0 (2.0 /. 3.0)) (Solution.value sol x).(0)
+  close "stationary point"
+    (Float.pow 2.0 (2.0 /. 3.0))
+    (Solution.value sol x).(0)
 
 let test_inv_power () =
   let open Cvx in
@@ -319,8 +361,11 @@ let test_inv_power () =
   let x = var 1 in
   (* x + x^-2 is least where 2 x^-3 = 1. *)
   let sol = solve_with scs (minimize (x + inv_power x 2.)) in
-  close "stationary point" (Float.pow 2.0 (1.0 /. 3.0)) (Solution.value sol x).(0);
-  close "1 / x on x <= 4" 0.25 (scalar_optimum (minimize (inv_power x 1.) ~subject_to:[ x <=. 4. ]));
+  close "stationary point"
+    (Float.pow 2.0 (1.0 /. 3.0))
+    (Solution.value sol x).(0);
+  close "1 / x on x <= 4" 0.25
+    (scalar_optimum (minimize (inv_power x 1.) ~subject_to:[ x <=. 4. ]));
   (* Of a concave argument: 1 / sqrt x. *)
   close "of a concave argument" 0.5
     (scalar_optimum (minimize (inv_power (sqrt x) 1.) ~subject_to:[ x <=. 4. ]))
@@ -347,7 +392,9 @@ let test_quad_over_lin () =
   let open Syntax in
   let x = var 1 and y = var 1 in
   (* 4 / y + y is least at y = 2. *)
-  let sol = solve_with scs (minimize (quad_over_lin x y + y) ~subject_to:[ x ==. 2. ]) in
+  let sol =
+    solve_with scs (minimize (quad_over_lin x y + y) ~subject_to:[ x ==. 2. ])
+  in
   close "objective" 4.0 (Solution.objective sol);
   close "y" 2.0 (Solution.value sol y).(0)
 
@@ -356,7 +403,9 @@ let test_utility () =
   let open Cvx in
   let open Syntax in
   let mu = [| 0.1; 0.2; 0.15 |] in
-  let sigma = [| [| 0.1; 0.02; 0.0 |]; [| 0.02; 0.2; 0.01 |]; [| 0.0; 0.01; 0.15 |] |] in
+  let sigma =
+    [| [| 0.1; 0.02; 0.0 |]; [| 0.02; 0.2; 0.01 |]; [| 0.0; 0.01; 0.15 |] |]
+  in
   let w = var 3 in
   let sol =
     solve_with scs
@@ -372,8 +421,7 @@ let test_quadratic_constraint () =
   let open Syntax in
   let x = var 2 in
   let sol =
-    solve_with scs
-      (maximize (sum x) ~subject_to:[ sum_squares x <=. 2. ])
+    solve_with scs (maximize (sum x) ~subject_to:[ sum_squares x <=. 2. ])
   in
   close_arr "on the circle" [| 1.0; 1.0 |] (Solution.value sol x)
 
@@ -384,11 +432,15 @@ let test_sum_squares_pos () =
   let open Cvx in
   let open Syntax in
   let x = var 2 in
-  let problem = minimize (sum_squares_pos x + sum_squares (x - vec [| 1.0; -1.0 |])) in
+  let problem =
+    minimize (sum_squares_pos x + sum_squares (x - vec [| 1.0; -1.0 |]))
+  in
   List.iter
     (fun (name, solver) ->
       let compiled = compile ~solver problem |> ok in
-      Alcotest.(check bool) "a QP" true (Cone_program.is_qp (Compiled.program compiled));
+      Alcotest.(check bool)
+        "a QP" true
+        (Cone_program.is_qp (Compiled.program compiled));
       let sol = solve compiled |> ok in
       close_arr (name ^ " x") [| 0.5; -1.0 |] (Solution.value sol x);
       close (name ^ " objective") 0.5 (Solution.objective sol))
@@ -400,10 +452,21 @@ let test_sum_largest () =
   let open Cvx in
   let open Syntax in
   let w = var 2 in
-  let losses = mat [| [| 1.0; -1.0 |]; [| -1.0; 1.0 |]; [| 2.0; 0.0 |]; [| 0.0; 2.0 |]; [| 0.0; 0.0 |] |] in
+  let losses =
+    mat
+      [|
+        [| 1.0; -1.0 |];
+        [| -1.0; 1.0 |];
+        [| 2.0; 0.0 |];
+        [| 0.0; 2.0 |];
+        [| 0.0; 0.0 |];
+      |]
+  in
   let sol =
     solve_with osqp
-      (minimize (sum_largest (losses *@ w) 2) ~subject_to:[ sum w ==. 1.; w >=. 0. ])
+      (minimize
+         (sum_largest (losses *@ w) 2)
+         ~subject_to:[ sum w ==. 1.; w >=. 0. ])
   in
   (* By symmetry w = (1/2, 1/2); the losses are (0, 0, 1, 1, 0). *)
   close_arr "w" [| 0.5; 0.5 |] (Solution.value sol w);
@@ -417,11 +480,15 @@ let test_duals () =
     (fun (name, solver) ->
       (* minimize x^2 subject to x >= 1 + d has value (1 + d)^2: rate 2. *)
       let bound = x >=. 1. in
-      let sol = solve_with solver (minimize (sum_squares x) ~subject_to:[ bound ]) in
+      let sol =
+        solve_with solver (minimize (sum_squares x) ~subject_to:[ bound ])
+      in
       close (name ^ " inequality") 2.0 (Solution.dual sol bound).(0);
       (* x == 1 + d read as x <= 1 + d: the value changes at rate 2 = -dual. *)
       let fixed = x ==. 1. in
-      let sol = solve_with solver (minimize (sum_squares x) ~subject_to:[ fixed ]) in
+      let sol =
+        solve_with solver (minimize (sum_squares x) ~subject_to:[ fixed ])
+      in
       close (name ^ " equality") (-2.0) (Solution.dual sol fixed).(0))
     both
 
@@ -432,11 +499,14 @@ let test_infeasible_and_unbounded () =
   List.iter
     (fun (name, solver) ->
       (match
-         compile ~solver (minimize x ~subject_to:[ x >=. 1.; x <=. 0. ]) |> ok |> solve
+         compile ~solver (minimize x ~subject_to:[ x >=. 1.; x <=. 0. ])
+         |> ok |> solve
        with
       | Error (Infeasible _) -> ()
       | _ -> Alcotest.failf "%s: expected Infeasible" name);
-      match compile ~solver (minimize x ~subject_to:[ x <=. 0. ]) |> ok |> solve with
+      match
+        compile ~solver (minimize x ~subject_to:[ x <=. 0. ]) |> ok |> solve
+      with
       | Error Unbounded -> ()
       | _ -> Alcotest.failf "%s: expected Unbounded" name)
     both
@@ -449,7 +519,8 @@ let test_infeasibility_names_constraints () =
   let conflict name solver constraints expected =
     let x = var ~name:"x" 2 and y = var ~name:"y" 1 in
     match
-      compile ~solver (minimize (sum_squares x + sum_squares y) ~subject_to:(constraints x y))
+      compile ~solver
+        (minimize (sum_squares x + sum_squares y) ~subject_to:(constraints x y))
       |> ok |> solve
     with
     | Error (Infeasible names) ->
@@ -477,17 +548,18 @@ let test_infeasibility_names_constraints () =
      constraints that play no part, so only the two that matter are checked. *)
   let x = var 2 in
   (match
-    compile ~solver:scs
-      (minimize (sum_squares x)
-         ~subject_to:
-           [
-             Constraint.named "ball" (norm2 x <=. 1.);
-             Constraint.named "far" (index x 0 >=. 2.);
-           ])
-    |> ok |> solve
-  with
+     compile ~solver:scs
+       (minimize (sum_squares x)
+          ~subject_to:
+            [
+              Constraint.named "ball" (norm2 x <=. 1.);
+              Constraint.named "far" (index x 0 >=. 2.);
+            ])
+     |> ok |> solve
+   with
   | Error (Infeasible names) ->
-      Alcotest.(check (list string)) "atom" [ "ball"; "far" ] (List.sort compare names)
+      Alcotest.(check (list string))
+        "atom" [ "ball"; "far" ] (List.sort compare names)
   | _ -> Alcotest.fail "atom: expected Infeasible");
   (* Here the contradiction is with the domain of sqrt, which only the rows
      of its cone express: the bound on its value plays no part. *)
@@ -503,7 +575,8 @@ let test_infeasibility_names_constraints () =
     |> ok |> solve
   with
   | Error (Infeasible names) ->
-      Alcotest.(check (list string)) "domain" [ "negative"; "root" ] (List.sort compare names)
+      Alcotest.(check (list string))
+        "domain" [ "negative"; "root" ] (List.sort compare names)
   | _ -> Alcotest.fail "domain: expected Infeasible"
 
 let infeasible_names name = function
@@ -541,14 +614,21 @@ let test_infeasible_objective_domain () =
       (maximize (log x) ~subject_to:[ Constraint.named "negative" (x <=. -1.) ])
     |> ok |> solve |> infeasible_names "log"
   in
-  Alcotest.(check (list string)) "log" [ "the domain of the objective"; "negative" ] names;
+  Alcotest.(check (list string))
+    "log"
+    [ "the domain of the objective"; "negative" ]
+    names;
   let names =
     compile ~solver:scs
-      (minimize (inv_power x 2.) ~subject_to:[ Constraint.named "negative" (x <=. -1.) ])
-    |> ok |> solve |> infeasible_names "inv_power"
+      (minimize (inv_power x 2.)
+         ~subject_to:[ Constraint.named "negative" (x <=. -1.) ])
+    |> ok |> solve
+    |> infeasible_names "inv_power"
   in
   Alcotest.(check (list string))
-    "inv_power" [ "the domain of the objective"; "negative" ] names
+    "inv_power"
+    [ "the domain of the objective"; "negative" ]
+    names
 
 (* Every atom with a domain keeps its argument inside it: forcing the
    argument out makes the problem infeasible, and the atom's constraint is
@@ -563,7 +643,10 @@ let test_atoms_enforce_their_domains () =
       compile ~solver:scs
         (minimize (sum_squares x)
            ~subject_to:
-             [ Constraint.named "atom" (atom x); Constraint.named "negative" (x <=. -1.) ])
+             [
+               Constraint.named "atom" (atom x);
+               Constraint.named "negative" (x <=. -1.);
+             ])
       |> ok |> solve |> infeasible_names name
     in
     List.iter
@@ -590,12 +673,14 @@ let test_scs_iteration_limit () =
     Cvx_scs.solver ~settings:{ Cvx_scs.default_settings with max_iters = 5 } ()
   in
   match
-    compile ~solver (minimize (norm2 (x - vec [| 1.; 2.; 3. |]) + exp (index x 0)))
+    compile ~solver
+      (minimize (norm2 (x - vec [| 1.; 2.; 3. |]) + exp (index x 0)))
     |> ok |> solve
   with
   | Error Iteration_limit -> ()
   | Ok _ -> Alcotest.fail "expected Iteration_limit, got a solution"
-  | Error e -> Alcotest.failf "expected Iteration_limit, got %s" (error_to_string e)
+  | Error e ->
+      Alcotest.failf "expected Iteration_limit, got %s" (error_to_string e)
 
 let () =
   let case name f = Alcotest.test_case name `Quick f in
@@ -614,9 +699,12 @@ let () =
           case "MPC with a second-order cone" test_mpc_soc;
           case "missing and invalid values" test_missing_parameter;
           case "in the objective" test_parameter_in_objective;
-          case "times a variable in a constraint" test_parameter_in_constraint_matrix;
-          case "nonnegative, on a squared objective term" test_nonneg_parameter_in_objective;
-          case "nonnegative, on a curved constraint" test_nonneg_parameter_in_constraint;
+          case "times a variable in a constraint"
+            test_parameter_in_constraint_matrix;
+          case "nonnegative, on a squared objective term"
+            test_nonneg_parameter_in_objective;
+          case "nonnegative, on a curved constraint"
+            test_nonneg_parameter_in_constraint;
         ] );
       ( "cone atoms",
         [
@@ -635,8 +723,10 @@ let () =
         [
           case "duals" test_duals;
           case "infeasible and unbounded" test_infeasible_and_unbounded;
-          case "infeasibility names the constraints" test_infeasibility_names_constraints;
-          case "infeasibility with uneven scales" test_infeasibility_with_uneven_scales;
+          case "infeasibility names the constraints"
+            test_infeasibility_names_constraints;
+          case "infeasibility with uneven scales"
+            test_infeasibility_with_uneven_scales;
           case "infeasible objective domain" test_infeasible_objective_domain;
           case "atoms enforce their domains" test_atoms_enforce_their_domains;
           case "SCS iteration limit" test_scs_iteration_limit;

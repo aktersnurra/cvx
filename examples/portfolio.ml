@@ -9,7 +9,9 @@ open Cvx
 open Portfolio
 
 let ok = function Ok x -> x | Error e -> failwith (error_to_string e)
-let show w = String.concat " " (Array.to_list (Array.map (Printf.sprintf "%6.3f") w))
+
+let show w =
+  String.concat " " (Array.to_list (Array.map (Printf.sprintf "%6.3f") w))
 
 (* Three assets: volatilities 10%, 20% and 30%, correlations 0.3. *)
 let mu = [| 0.04; 0.07; 0.10 |]
@@ -60,11 +62,16 @@ let tail_risk () =
     minimize
       (Risk.cvar ~level:0.8 losses)
       ~subject_to:
-        [ Limit.budget w; Limit.long_only w; Limit.return (Return.expected mu w) ~at_least:0.06 ]
+        [
+          Limit.budget w;
+          Limit.long_only w;
+          Limit.return (Return.expected mu w) ~at_least:0.06;
+        ]
   in
   let sol = compile ~solver:(Cvx_scs.solver ()) problem |> ok |> solve |> ok in
   let realized = Solution.value sol losses in
-  Printf.printf "\nleast CVaR for a return of 6%%: weights %s, CVaR %.4f, worst loss %.4f\n"
+  Printf.printf
+    "\nleast CVaR for a return of 6%%: weights %s, CVaR %.4f, worst loss %.4f\n"
     (show (Solution.value sol w))
     (Risk.Value.cvar ~level:0.8 realized)
     (Risk.Value.worst_case realized)
@@ -81,7 +88,9 @@ let trading () =
       ~limits:(fun ~period:_ ~weights ~trades:_ -> [ Limit.long_only weights ])
       ()
   in
-  let compiled = compile ~solver:(Cvx_osqp.solver ()) (Multi_period.problem plan) |> ok in
+  let compiled =
+    compile ~solver:(Cvx_osqp.solver ()) (Multi_period.problem plan) |> ok
+  in
   (* The forecast for the third asset fades from 10% to 4% over the run. *)
   let forecast step =
     [| 0.04; 0.07; Float.max 0.04 (0.10 -. (0.015 *. float_of_int step)) |]
@@ -97,7 +106,9 @@ let trading () =
       |> ok
     in
     holdings := (Multi_period.plan plan sol).(0);
-    Printf.printf "%4d   %s   %s\n" step (show (Multi_period.first_trade plan sol)) (show !holdings);
+    Printf.printf "%4d   %s   %s\n" step
+      (show (Multi_period.first_trade plan sol))
+      (show !holdings);
     previous := Some sol
   done
 

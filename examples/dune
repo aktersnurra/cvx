@@ -4,6 +4,7 @@
  (libraries cvx cvx-osqp cvx-scs))
 
 ; Running them is part of the test suite, so the examples cannot rot.
+
 (rule
  (alias runtest)
  (package cvx-scs)

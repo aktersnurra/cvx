@@ -11,11 +11,11 @@ let () =
   let w = var_seq ~name:"w" (horizon + 1) assets in
   let z = var_seq ~name:"z" horizon assets in
   let w0 = param "w0" assets in
-  let forecast = Array.init horizon (fun t -> param (Printf.sprintf "r%d" t) assets) in
+  let forecast =
+    Array.init horizon (fun t -> param (Printf.sprintf "r%d" t) assets)
+  in
   let sigma =
-    Psd.of_factor
-      ~diag:[| 0.02; 0.03; 0.01 |]
-      [| [| 0.2; 0.1; 0.05 |] |]
+    Psd.of_factor ~diag:[| 0.02; 0.03; 0.01 |] [| [| 0.2; 0.1; 0.05 |] |]
   in
   let problem =
     let open Syntax in
@@ -55,7 +55,9 @@ let () =
         | Ok sol ->
             let trade = Solution.value sol (get z 0) in
             Printf.printf "period %d  holdings [%s]  trade [%s]\n" step
-              (String.concat "; " (Array.to_list (Array.map (Printf.sprintf "%6.3f") !holdings)))
-              (String.concat "; " (Array.to_list (Array.map (Printf.sprintf "%6.3f") trade)));
+              (String.concat "; "
+                 (Array.to_list (Array.map (Printf.sprintf "%6.3f") !holdings)))
+              (String.concat "; "
+                 (Array.to_list (Array.map (Printf.sprintf "%6.3f") trade)));
             holdings := Solution.value sol (get w 1)
       done

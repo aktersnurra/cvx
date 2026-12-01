@@ -1,4 +1,5 @@
 ; The raw bindings and the safe wrapper of the C API.
+
 (library
  (name osqp)
  (public_name cvx-osqp.raw)
@@ -7,6 +8,7 @@
  (libraries cvx ctypes ctypes.foreign))
 
 ; The adapter to Cvx.Solver.S.
+
 (library
  (name cvx_osqp)
  (public_name cvx-osqp)

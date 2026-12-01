@@ -50,7 +50,10 @@ let best_trade solvers name ~forecast cost expected =
   in
   List.iter
     (fun (solver_name, solver) ->
-      close (solver_name ^ ", " ^ name) expected (Solution.value (solved solver problem) z).(0))
+      close
+        (solver_name ^ ", " ^ name)
+        expected
+        (Solution.value (solved solver problem) z).(0))
     solvers
 
 (* Maximize m z - a|z| - c z²: nothing is traded while |m| <= a, and beyond
@@ -68,17 +71,27 @@ let test_spread_and_quadratic () =
    volatility 0.2 and volume 4, k = 0.2 / 2 = 0.1, and m = 0.03 gives
    z = 0.2² = 0.04. With coefficient 2, k = 0.2 and z = 0.01. *)
 let test_market_impact () =
-  let impact ?coefficient z = Cost.market_impact ?coefficient ~sigma:[| 0.2 |] ~volume:[| 4. |] z in
+  let impact ?coefficient z =
+    Cost.market_impact ?coefficient ~sigma:[| 0.2 |] ~volume:[| 4. |] z
+  in
   best_trade conic "buy" ~forecast:0.03 (fun z -> impact z) 0.04;
   best_trade conic "sell" ~forecast:(-0.03) (fun z -> impact z) (-0.04);
-  best_trade conic "twice the impact" ~forecast:0.03 (fun z -> impact ~coefficient:2. z) 0.01
+  best_trade conic "twice the impact" ~forecast:0.03
+    (fun z -> impact ~coefficient:2. z)
+    0.01
 
 (* A position w in [-1, 1] with forecast -0.02 wants to be short. Short, the
    objective is (-0.02 + s) w: worth it for a fee s below 0.02 only. *)
 let test_borrow () =
-  best_trade both "cheap to borrow" ~forecast:(-0.02) (Cost.borrow ~rate:[| 0.01 |]) (-1.);
-  best_trade conic "dear to borrow" ~forecast:(-0.02) (Cost.borrow ~rate:[| 0.03 |]) 0.;
-  best_trade both "long pays nothing" ~forecast:0.02 (Cost.borrow ~rate:[| 0.03 |]) 1.
+  best_trade both "cheap to borrow" ~forecast:(-0.02)
+    (Cost.borrow ~rate:[| 0.01 |])
+    (-1.);
+  best_trade conic "dear to borrow" ~forecast:(-0.02)
+    (Cost.borrow ~rate:[| 0.03 |])
+    0.;
+  best_trade both "long pays nothing" ~forecast:0.02
+    (Cost.borrow ~rate:[| 0.03 |])
+    1.
 
 let near a b = Float.abs (a -. b) <= 1e-9 *. (1. +. Float.abs a +. Float.abs b)
 
@@ -94,23 +107,39 @@ let total f n =
 
 let costs_are_their_formulas tc =
   let n = dimension tc "assets" in
-  let z = vector tc "z" ~elements:(floats ~min_value:(-10.) ~max_value:10. ()) n in
-  let rates label = vector tc label ~elements:(floats ~min_value:0. ~max_value:10. ()) n in
+  let z =
+    vector tc "z" ~elements:(floats ~min_value:(-10.) ~max_value:10. ()) n
+  in
+  let rates label =
+    vector tc label ~elements:(floats ~min_value:0. ~max_value:10. ()) n
+  in
   let rate = rates "rate" and sigma = rates "sigma" in
-  let volume = vector tc "volume" ~elements:(floats ~min_value:0.01 ~max_value:10. ()) n in
-  let coefficient = draw tc ~label:"coefficient" (floats ~min_value:0. ~max_value:5. ()) in
+  let volume =
+    vector tc "volume" ~elements:(floats ~min_value:0.01 ~max_value:10. ()) n
+  in
+  let coefficient =
+    draw tc ~label:"coefficient" (floats ~min_value:0. ~max_value:5. ())
+  in
   let z' = Cvx.vec z in
   let agree msg a b = require tc ~msg (near a b) in
-  agree "linear" (total (fun i -> rate.(i) *. Float.abs z.(i)) n) (value (Cost.linear ~rate z'));
-  agree "quadratic" (total (fun i -> rate.(i) *. z.(i) *. z.(i)) n) (value (Cost.quadratic ~rate z'));
+  agree "linear"
+    (total (fun i -> rate.(i) *. Float.abs z.(i)) n)
+    (value (Cost.linear ~rate z'));
+  agree "quadratic"
+    (total (fun i -> rate.(i) *. z.(i) *. z.(i)) n)
+    (value (Cost.quadratic ~rate z'));
   agree "borrow"
     (total (fun i -> rate.(i) *. Float.max 0. (-.z.(i))) n)
     (value (Cost.borrow ~rate z'));
-  agree "turnover" (total (fun i -> Float.abs z.(i)) n /. 2.) (value (Cost.turnover z'));
+  agree "turnover"
+    (total (fun i -> Float.abs z.(i)) n /. 2.)
+    (value (Cost.turnover z'));
   agree "market impact"
     (total
        (fun i ->
-         coefficient *. sigma.(i) *. Float.pow (Float.abs z.(i)) 1.5 /. Float.sqrt volume.(i))
+         coefficient *. sigma.(i)
+         *. Float.pow (Float.abs z.(i)) 1.5
+         /. Float.sqrt volume.(i))
        n)
     (value (Cost.market_impact ~coefficient ~sigma ~volume z'))
 
@@ -123,33 +152,44 @@ let test_limits () =
   let open Cvx in
   let check ?(mu = mu) ?(solvers = both) name limits expected =
     let w = var ~name:"w" (Array.length mu) in
-    let problem = maximize (Return.expected mu w) ~subject_to:(Limit.budget w :: limits w) in
+    let problem =
+      maximize (Return.expected mu w) ~subject_to:(Limit.budget w :: limits w)
+    in
     List.iter
       (fun (solver_name, solver) ->
-        close_arr (solver_name ^ ", " ^ name) expected
+        close_arr
+          (solver_name ^ ", " ^ name)
+          expected
           (Solution.value (solved solver problem) w))
       solvers
   in
   let previous = vec [| 0.5; 0.5 |] in
   (* A fifth of the portfolio may change hands: 0.2 out of one, into the other. *)
   check "turnover"
-    (fun w -> [ Limit.long_only w; Limit.turnover (sub w previous) ~at_most:0.2 ])
+    (fun w ->
+      [ Limit.long_only w; Limit.turnover (sub w previous) ~at_most:0.2 ])
     [| 0.3; 0.7 |];
   (* Trades of at most a fifth of the volumes (1, 0.5): the smaller binds. *)
   check "participation"
-    (fun w -> [ Limit.participation (sub w previous) ~volume:[| 1.; 0.5 |] ~at_most:0.2 ])
+    (fun w ->
+      [
+        Limit.participation (sub w previous) ~volume:[| 1.; 0.5 |] ~at_most:0.2;
+      ])
     [| 0.4; 0.6 |];
   check ~mu:[| 0.3; 0.2; 0.1 |] "largest position"
-    (fun w -> [ Limit.long_only w; Limit.concentration w ~largest:1 ~at_most:0.5 ])
+    (fun w ->
+      [ Limit.long_only w; Limit.concentration w ~largest:1 ~at_most:0.5 ])
     [| 0.5; 0.5; 0. |];
   (* The two largest hold at most 0.8, so the smallest holds 0.2, and so
      does the second, or it would not be among the two largest. *)
   check ~mu:[| 0.3; 0.2; 0.1 |] "two largest positions"
-    (fun w -> [ Limit.long_only w; Limit.concentration w ~largest:2 ~at_most:0.8 ])
+    (fun w ->
+      [ Limit.long_only w; Limit.concentration w ~largest:2 ~at_most:0.8 ])
     [| 0.6; 0.2; 0.2 |];
   (* Short positions count by their size: -0.5 and 1.5 are too much. *)
   check "largest position, short"
-    (fun w -> [ Limit.leverage w 2.; Limit.concentration w ~largest:1 ~at_most:1.25 ])
+    (fun w ->
+      [ Limit.leverage w 2.; Limit.concentration w ~largest:1 ~at_most:1.25 ])
     [| -0.25; 1.25 |];
   (* One factor, loaded 1 and -1: the exposure is w0 - w1. *)
   let loadings = [| [| 1. |]; [| -1. |] |] in
@@ -177,7 +217,11 @@ let test_concentration_of_shorts () =
   let w = var 2 in
   let problem =
     minimize (index w 0)
-      ~subject_to:[ eq (index w 1) (const 0.); Limit.concentration w ~largest:1 ~at_most:0.3 ]
+      ~subject_to:
+        [
+          eq (index w 1) (const 0.);
+          Limit.concentration w ~largest:1 ~at_most:0.3;
+        ]
   in
   List.iter
     (fun (name, solver) ->
@@ -191,7 +235,8 @@ let test_return_limit () =
   let w = var 2 in
   let problem =
     minimize (Risk.variance sigma w)
-      ~subject_to:[ Limit.budget w; Limit.return (Return.expected mu w) ~at_least:0.18 ]
+      ~subject_to:
+        [ Limit.budget w; Limit.return (Return.expected mu w) ~at_least:0.18 ]
   in
   List.iter
     (fun (name, solver) ->
@@ -207,7 +252,8 @@ let test_limit_names () =
       (fun (solver_name, solver) ->
         match
           compile ~solver
-            (minimize (Risk.variance sigma w) ~subject_to:(Limit.budget w :: limits))
+            (minimize (Risk.variance sigma w)
+               ~subject_to:(Limit.budget w :: limits))
           |> ok |> solve
         with
         | Error (Infeasible names) ->
@@ -222,7 +268,8 @@ let test_limit_names () =
       both
   in
   let loadings = [| [| 1. |]; [| 1. |] |] in
-  conflict "neutral to a factor every asset loads on" [ Limit.neutral ~loadings w ]
+  conflict "neutral to a factor every asset loads on"
+    [ Limit.neutral ~loadings w ]
     [ "budget"; "neutral" ];
   conflict "exposure below the budget"
     [ Limit.exposure ~loadings ~lower:[| 0. |] ~upper:[| 0.5 |] w ]
@@ -230,7 +277,9 @@ let test_limit_names () =
   conflict "exposure above the budget"
     [ Limit.exposure ~loadings ~lower:[| 2. |] ~upper:[| 3. |] w ]
     [ "budget"; "lower exposure" ];
-  conflict "no turnover from nothing" [ Limit.turnover w ~at_most:0.2 ] [ "budget"; "turnover" ];
+  conflict "no turnover from nothing"
+    [ Limit.turnover w ~at_most:0.2 ]
+    [ "budget"; "turnover" ];
   conflict "no participation from nothing"
     [ Limit.participation w ~volume:[| 1.; 1. |] ~at_most:0.2 ]
     [ "budget"; "participation" ];
@@ -251,7 +300,11 @@ let test_tracking_error () =
   let problem =
     minimize
       (Risk.tracking_error sigma ~benchmark w)
-      ~subject_to:[ Limit.budget w; Limit.bounds ~lower:[| -1.; -1. |] ~upper:[| 0.1; 2. |] w ]
+      ~subject_to:
+        [
+          Limit.budget w;
+          Limit.bounds ~lower:[| -1.; -1. |] ~upper:[| 0.1; 2. |] w;
+        ]
   in
   List.iter
     (fun (name, solver) ->
@@ -260,7 +313,8 @@ let test_tracking_error () =
       (* (-0.4, 0.4): 4 * 0.16 - 2 * 0.16 + 2 * 0.16 *)
       close (name ^ " value") 0.64 (Solution.objective sol))
     both;
-  close "at the benchmark" 0. (value (Risk.tracking_error sigma ~benchmark (vec benchmark)))
+  close "at the benchmark" 0.
+    (value (Risk.tracking_error sigma ~benchmark (vec benchmark)))
 
 (* Under diag (1, 4) or diag (4, 1), whichever is worse: by symmetry the
    answer is (1/2, 1/2), with variance 5/4 under both. *)
@@ -271,36 +325,44 @@ let test_worst_case_variance () =
   let w = var 2 in
   let sol =
     solved scs
-      (minimize (Risk.worst_case_variance [ first; second ] w) ~subject_to:[ Limit.budget w ])
+      (minimize
+         (Risk.worst_case_variance [ first; second ] w)
+         ~subject_to:[ Limit.budget w ])
   in
   close_arr "weights" [| 0.5; 0.5 |] (Solution.value sol w);
   close "variance" 1.25 (Solution.objective sol);
   close "the larger of the two" 4.
     (value (Risk.worst_case_variance [ first; second ] (vec [| 0.; 1. |])))
 
-let raises f = match f () with _ -> false | exception Invalid_argument _ -> true
+let raises f =
+  match f () with _ -> false | exception Invalid_argument _ -> true
 
 let test_inputs () =
   let z = Cvx.var 2 in
   let rejected name f = Alcotest.(check bool) name true (raises f) in
   rejected "a rate per asset" (fun () -> Cost.linear ~rate:[| 1. |] z);
   rejected "negative rate" (fun () -> Cost.linear ~rate:[| 1.; -1. |] z);
-  rejected "rate not finite" (fun () -> Cost.quadratic ~rate:[| 1.; Float.infinity |] z);
+  rejected "rate not finite" (fun () ->
+      Cost.quadratic ~rate:[| 1.; Float.infinity |] z);
   rejected "negative borrow rate" (fun () -> Cost.borrow ~rate:[| -1.; 1. |] z);
-  rejected "zero volume" (fun () -> Cost.market_impact ~sigma:[| 1.; 1. |] ~volume:[| 1.; 0. |] z);
+  rejected "zero volume" (fun () ->
+      Cost.market_impact ~sigma:[| 1.; 1. |] ~volume:[| 1.; 0. |] z);
   rejected "a volume per asset" (fun () ->
       Cost.market_impact ~sigma:[| 1.; 1. |] ~volume:[| 1. |] z);
   rejected "negative volatility" (fun () ->
       Cost.market_impact ~sigma:[| 1.; -1. |] ~volume:[| 1.; 1. |] z);
   rejected "negative coefficient" (fun () ->
-      Cost.market_impact ~coefficient:(-1.) ~sigma:[| 1.; 1. |] ~volume:[| 1.; 1. |] z);
+      Cost.market_impact ~coefficient:(-1.) ~sigma:[| 1.; 1. |]
+        ~volume:[| 1.; 1. |] z);
   rejected "no covariance matrices" (fun () -> Risk.worst_case_variance [] z);
   rejected "a benchmark weight per asset" (fun () ->
       Limit.beta_neutral sigma ~benchmark:[| 1. |] z);
   rejected "negative participation" (fun () ->
       Limit.participation z ~volume:[| 1.; 1. |] ~at_most:(-0.1));
-  rejected "ragged loadings" (fun () -> Limit.neutral ~loadings:[| [| 1. |]; [| 1.; 2. |] |] z);
-  rejected "a loading row per asset" (fun () -> Limit.neutral ~loadings:[| [| 1. |] |] z)
+  rejected "ragged loadings" (fun () ->
+      Limit.neutral ~loadings:[| [| 1. |]; [| 1.; 2. |] |] z);
+  rejected "a loading row per asset" (fun () ->
+      Limit.neutral ~loadings:[| [| 1. |] |] z)
 
 let () =
   let case name f = Alcotest.test_case name `Quick f in

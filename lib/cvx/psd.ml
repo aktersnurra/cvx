@@ -42,7 +42,8 @@ let of_matrix m =
   for i = 0 to n - 1 do
     for j = i + 1 to n - 1 do
       if Float.abs (m.(i).(j) -. m.(j).(i)) > tol then
-        fail "of_matrix: not symmetric at (%d, %d): %g and %g" i j m.(i).(j)
+        fail "of_matrix: not symmetric at (%d, %d): %g and %g" i j
+          m.(i).(j)
           m.(j).(i)
     done
   done;
@@ -113,9 +114,9 @@ let of_factor ?diag f =
     | Some d ->
         Array.to_list d
         |> List.mapi (fun i v ->
-               if not (Float.is_finite v && v >= 0.0) then
-                 fail "of_factor: diag entry %d is %g, expected >= 0" i v;
-               if v = 0.0 then [] else [ (i, Float.sqrt v) ])
+            if not (Float.is_finite v && v >= 0.0) then
+              fail "of_factor: diag entry %d is %g, expected >= 0" i v;
+            if v = 0.0 then [] else [ (i, Float.sqrt v) ])
         |> List.filter (fun row -> row <> [])
   in
   {

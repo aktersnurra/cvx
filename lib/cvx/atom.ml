@@ -15,7 +15,7 @@ type t =
   | Max
   | Min
   | Sum_squares
-  | Quad_form of (int * float) list array  (* rows of F, for x'F'Fx *)
+  | Quad_form of (int * float) list array (* rows of F, for x'F'Fx *)
   | Quad_over_lin
   | Sqrt
   | Geo_mean
@@ -92,7 +92,9 @@ let largest_eigenvalue (m : float array array) =
     done;
     !acc
   in
-  let scale = Array.fold_left (Array.fold_left (fun s v -> s +. (v *. v))) 0.0 a in
+  let scale =
+    Array.fold_left (Array.fold_left (fun s v -> s +. (v *. v))) 0.0 a
+  in
   let sweeps = ref 0 in
   while off () > 1e-30 *. scale && !sweeps < 100 do
     incr sweeps;
@@ -157,9 +159,7 @@ let sum = Array.fold_left ( +. ) 0.0
 let sum_sq v = Array.fold_left (fun acc x -> acc +. (x *. x)) 0.0 v
 
 let apply_rows rows v =
-  Array.map
-    (List.fold_left (fun acc (k, c) -> acc +. (c *. v.(k))) 0.0)
-    rows
+  Array.map (List.fold_left (fun acc (k, c) -> acc +. (c *. v.(k))) 0.0) rows
 
 let eval atom (args : float array list) : float array =
   let one f = match args with [ x ] -> f x | _ -> invalid_arg "Atom.eval" in
@@ -180,7 +180,8 @@ let eval atom (args : float array list) : float array =
   | Power p -> each (fun x -> if x < 0.0 then Float.infinity else Float.pow x p)
   | Power_abs p -> each (fun x -> Float.pow (Float.abs x) p)
   | Power_pos p -> each (fun x -> Float.pow (Float.max 0.0 x) p)
-  | Inv_power p -> each (fun x -> if x > 0.0 then Float.pow x (-.p) else Float.infinity)
+  | Inv_power p ->
+      each (fun x -> if x > 0.0 then Float.pow x (-.p) else Float.infinity)
   | Sum_squares_pos -> scalar (fun x -> sum_sq (Array.map (Float.max 0.0) x))
   | Log_sum_exp ->
       scalar (fun x ->
@@ -193,12 +194,14 @@ let eval atom (args : float array list) : float array =
           sum (Array.sub sorted 0 k))
   | Norm1 -> scalar (fun x -> sum (Array.map Float.abs x))
   | Norm2 -> scalar (fun x -> Float.sqrt (sum_sq x))
-  | Norm_inf -> scalar (Array.fold_left (fun m x -> Float.max m (Float.abs x)) 0.0)
+  | Norm_inf ->
+      scalar (Array.fold_left (fun m x -> Float.max m (Float.abs x)) 0.0)
   | Max -> scalar (Array.fold_left Float.max Float.neg_infinity)
   | Min -> scalar (Array.fold_left Float.min Float.infinity)
   | Sum_squares -> scalar sum_sq
   | Quad_form f -> scalar (fun x -> sum_sq (apply_rows f x))
-  | Lambda_max n -> scalar (fun x -> largest_eigenvalue (symmetric_of_triangle n x))
+  | Lambda_max n ->
+      scalar (fun x -> largest_eigenvalue (symmetric_of_triangle n x))
   | Log_det n -> scalar (fun x -> log_determinant (symmetric_of_triangle n x))
   | Geo_mean ->
       scalar (fun x ->
@@ -247,8 +250,7 @@ let one = const_row 1.0
 (* |x|^2 <= t  iff  ||(2x, t - 1)|| <= t + 1 *)
 let sum_squares_le b (x : Lin_expr.t) t =
   b.soc
-    (add_row t one
-    :: sub_row t one
+    (add_row t one :: sub_row t one
     :: List.map (scale_row 2.0) (Array.to_list x))
 
 (* c^2 <= a * b with a, b >= 0  iff  ||(2c, a - b)|| <= a + b *)
@@ -268,12 +270,12 @@ let positive_part b (x : Lin_expr.t) =
 (* Whether the atom is only defined on part of the space, so that its graph
    form restricts its argument and not just its value. *)
 let has_domain = function
-  | Quad_over_lin | Sqrt | Geo_mean | Log | Entr | Rel_entr | Power _ | Inv_power _
-  | Log_det _ ->
+  | Quad_over_lin | Sqrt | Geo_mean | Log | Entr | Rel_entr | Power _
+  | Inv_power _ | Log_det _ ->
       true
   | Abs | Pos | Neg_part | Norm1 | Norm2 | Norm_inf | Max | Min | Sum_squares
-  | Quad_form _ | Exp | Power_abs _ | Power_pos _ | Sum_squares_pos | Log_sum_exp
-  | Sum_largest _ | Lambda_max _ ->
+  | Quad_form _ | Exp | Power_abs _ | Power_pos _ | Sum_squares_pos
+  | Log_sum_exp | Sum_largest _ | Lambda_max _ ->
       false
 
 let graph b atom (args : Lin_expr.t list) : Lin_expr.t =
@@ -412,7 +414,7 @@ let graph b atom (args : Lin_expr.t list) : Lin_expr.t =
          the product of the diagonal of Z. So log det X >= sum_k log Z_kk,
          with equality at Z = L diag(L) for the Cholesky factor L of X. *)
       let z = b.fresh (Array.length x) in
-      let m = Array.make ((2 * n) * ((2 * n) + 1) / 2) zero_row in
+      let m = Array.make (2 * n * ((2 * n) + 1) / 2) zero_row in
       for j = 0 to n - 1 do
         for i = j to n - 1 do
           m.(triangle_index (2 * n) i j) <- x.(triangle_index n i j)

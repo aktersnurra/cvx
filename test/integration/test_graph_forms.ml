@@ -18,7 +18,10 @@ let graph_form_matches_value (num : Atoms.numeric) tc =
     | Reals -> floats ~min_value:(-3.) ~max_value:3. ()
     | Positive -> floats ~min_value:0.1 ~max_value:3. ()
   in
-  let x = draw tc ~label:"x" (lists elements ~min_size:n ~max_size:n ()) |> Array.of_list in
+  let x =
+    draw tc ~label:"x" (lists elements ~min_size:n ~max_size:n ())
+    |> Array.of_list
+  in
   let expected = num.value x in
   let problem, optimum = num.problem x in
   match Result.bind (Cvx.compile ~solver:scs problem) Cvx.solve with

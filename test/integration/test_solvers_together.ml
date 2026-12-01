@@ -20,18 +20,28 @@ let solve_with_scs () =
   (* Same problem as Ax + s = b: one equality row, then x >= 0 and x <= 0.7. *)
   let a =
     Csc.of_dense
-    [|
-      [| 1.0; 1.0 |];
-      [| -1.0; 0.0 |];
-      [| 0.0; -1.0 |];
-      [| 1.0; 0.0 |];
-      [| 0.0; 1.0 |];
-    |]
+      [|
+        [| 1.0; 1.0 |];
+        [| -1.0; 0.0 |];
+        [| 0.0; -1.0 |];
+        [| 1.0; 0.0 |];
+        [| 0.0; 1.0 |];
+      |]
   in
   let b = [| 1.0; 0.0; 0.0; 0.7; 0.7 |] in
   let cone : Scs.cone =
-    { z = 1; l = 4; bu = [||]; bl = [||]; q = [||]; s = [||]; cs = [||];
-      ep = 0; ed = 0; p = [||] }
+    {
+      z = 1;
+      l = 4;
+      bu = [||];
+      bl = [||];
+      q = [||];
+      s = [||];
+      cs = [||];
+      ep = 0;
+      ed = 0;
+      p = [||];
+    }
   in
   let t = Scs.setup ~c:q ~a ~b ~p ~cone () |> unwrap in
   (Scs.solve t () |> unwrap |> fst).x

@@ -4,7 +4,6 @@ open Hegel
 open Hegel.Generators
 
 let property f () = run_hegel_test f
-
 let finite = floats ~allow_nan:false ~allow_infinity:false ()
 let dimension tc label = draw tc ~label (integers ~min_value:1 ~max_value:12 ())
 
@@ -24,7 +23,9 @@ let symmetrize m =
 
 (* A = BᵀB + I is symmetric positive definite for any B. *)
 let positive_definite tc =
-  let b = square ~label:"b" tc ~elements:(floats ~min_value:(-10.) ~max_value:10. ()) in
+  let b =
+    square ~label:"b" tc ~elements:(floats ~min_value:(-10.) ~max_value:10. ())
+  in
   let n = Array.length b in
   Array.init n (fun i ->
       Array.init n (fun j ->

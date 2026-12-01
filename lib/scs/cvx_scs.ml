@@ -91,13 +91,16 @@ let solver ?(settings = default_settings) () : Solver.t =
       with
       (* SCS has no status of its own for running out of iterations or
          time: it stops with its best guess and marks it inaccurate. *)
-      | Ok (sol, { status = Solved; _ }) -> Ok { x = sol.x; y = sol.y; status = Optimal }
+      | Ok (sol, { status = Solved; _ }) ->
+          Ok { x = sol.x; y = sol.y; status = Optimal }
       | Ok _ -> Error Iteration_limit
-      | Error (Solve_failed (Infeasible, sol)) -> Error (Infeasible (Some sol.y))
+      | Error (Solve_failed (Infeasible, sol)) ->
+          Error (Infeasible (Some sol.y))
       | Error (Solve_failed (Unbounded, _)) -> Error Unbounded
       | Error
           (Solve_failed
-            ((Infeasible_inaccurate | Unbounded_inaccurate | Max_iter_reached), _)) ->
+             ( (Infeasible_inaccurate | Unbounded_inaccurate | Max_iter_reached),
+               _ )) ->
           Error Iteration_limit
       | Error e -> Error (Failed ("SCS: " ^ describe e))
   end)

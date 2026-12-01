@@ -1,4 +1,5 @@
 ; Shared by the tests here and in ../integration.
+
 (library
  (name cvx_test_support)
  (modules atoms typecheck gen)
@@ -11,6 +12,7 @@
  (libraries cvx cvx_test_support alcotest hegel))
 
 ; What the type checker accepts and rejects, against the built interface.
+
 (test
  (name test_typing)
  (package cvx)
@@ -23,6 +25,7 @@
 
 ; Lean-to-OCaml differential test. Needs the Lean oracle, so it is run by
 ; formal/verify.sh and is not part of `dune runtest`.
+
 (executable
  (name curvature_bridge)
  (modules curvature_bridge)

@@ -14,7 +14,7 @@ and node =
   | Add of t * t
   | Neg of t
   | Scale of float * t
-  | Scale_param of param * t  (* a scalar parameter, nonnegative *)
+  | Scale_param of param * t (* a scalar parameter, nonnegative *)
   | Linear of linear * t
   | Concat of t list
   | Dot_param of t * t
@@ -66,8 +66,11 @@ let rec show e =
   | Const c ->
       let shown = Array.to_list (Array.map show_float c) in
       if List.length shown <= 4 then "[" ^ String.concat "; " shown ^ "]"
-      else Printf.sprintf "[%s; ...; %s]" (List.hd shown) (List.nth shown (List.length shown - 1))
-  | Add (a, { node = Neg b; _ }) -> Printf.sprintf "%s - %s" (show a) (show_atomic b)
+      else
+        Printf.sprintf "[%s; ...; %s]" (List.hd shown)
+          (List.nth shown (List.length shown - 1))
+  | Add (a, { node = Neg b; _ }) ->
+      Printf.sprintf "%s - %s" (show a) (show_atomic b)
   | Add (a, b) -> Printf.sprintf "%s + %s" (show a) (show b)
   | Neg a -> "-" ^ show_atomic a
   | Scale (k, a) -> Printf.sprintf "%s %s" (show_float k) (show_atomic a)
@@ -91,7 +94,8 @@ let describe e =
 
 (* Affine constructors *)
 
-let linear ~show rows e = { dim = Array.length rows; node = Linear ({ rows; show }, e) }
+let linear ~show rows e =
+  { dim = Array.length rows; node = Linear ({ rows; show }, e) }
 
 let broadcast e dim =
   if e.dim = dim then e
@@ -127,14 +131,12 @@ let scale_param p e = { dim = e.dim; node = Scale_param (p, e) }
 let sum e =
   if e.dim = 1 then e
   else
-    linear
-      ~show:(Printf.sprintf "sum(%s)")
+    linear ~show:(Printf.sprintf "sum(%s)")
       [| List.init e.dim (fun k -> (k, 1.0)) |]
       e
 
 let index e i =
-  if i < 0 || i >= e.dim then
-    fail "index: %d is outside %s" i (describe e);
+  if i < 0 || i >= e.dim then fail "index: %d is outside %s" i (describe e);
   linear ~show:(fun s -> Printf.sprintf "%s[%d]" s i) [| [ (i, 1.0) ] |] e
 
 let slice e ~pos ~len =
@@ -153,10 +155,10 @@ let cumsum e =
 
 let dot coeffs e =
   if Array.length coeffs <> e.dim then
-    fail "dot: a vector of dimension %d and %s" (Array.length coeffs) (describe e);
+    fail "dot: a vector of dimension %d and %s" (Array.length coeffs)
+      (describe e);
   Array.iter (check_finite "dot") coeffs;
-  linear
-    ~show:(Printf.sprintf "c'(%s)")
+  linear ~show:(Printf.sprintf "c'(%s)")
     [| List.init e.dim (fun k -> (k, coeffs.(k))) |]
     e
 
@@ -186,9 +188,7 @@ let dot_param p x =
 
 let atom a args =
   let dim =
-    match args with
-    | x :: _ when Atom.elementwise a -> x.dim
-    | _ -> 1
+    match args with x :: _ when Atom.elementwise a -> x.dim | _ -> 1
   in
   { dim; node = Atom (a, args) }
 

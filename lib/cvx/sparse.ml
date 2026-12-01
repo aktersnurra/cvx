@@ -46,7 +46,8 @@ module Csc = struct
       List.fold_left
         (fun acc (i, j, v) ->
           match acc with
-          | (i', j', v') :: rest when i = i' && j = j' -> (i, j, v' +. v) :: rest
+          | (i', j', v') :: rest when i = i' && j = j' ->
+              (i, j, v' +. v) :: rest
           | _ -> (i, j, v) :: acc)
         []
         (List.stable_sort by_position entries)
@@ -64,9 +65,11 @@ module Csc = struct
       if Array.length m.(i) <> ncols then
         invalid_arg
           (Printf.sprintf "Csc.of_dense: row %d has %d entries, expected %d" i
-             (Array.length m.(i)) ncols);
+             (Array.length m.(i))
+             ncols);
       for j = ncols - 1 downto 0 do
-        if Float.abs m.(i).(j) > eps then entries := (i, j, m.(i).(j)) :: !entries
+        if Float.abs m.(i).(j) > eps then
+          entries := (i, j, m.(i).(j)) :: !entries
         else if Float.is_nan m.(i).(j) then
           invalid_arg
             (Printf.sprintf "Csc.of_dense: entry (%d, %d) is not finite" i j)

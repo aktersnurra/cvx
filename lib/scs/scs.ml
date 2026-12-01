@@ -210,8 +210,7 @@ let invalid fmt = Printf.ksprintf (fun msg -> Error (Invalid_data msg)) fmt
 
 let check_length name ~expected arr =
   if Array.length arr = expected then Ok ()
-  else
-    invalid "%s: expected length %d, got %d" name expected (Array.length arr)
+  else invalid "%s: expected length %d, got %d" name expected (Array.length arr)
 
 let check_length_opt name ~expected = function
   | None -> Ok ()

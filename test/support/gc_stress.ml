@@ -13,7 +13,11 @@ let with_gc_at_every_allocation f =
     None
   in
   let tracker =
-    { Gc.Memprof.null_tracker with alloc_minor = collect; alloc_major = collect }
+    {
+      Gc.Memprof.null_tracker with
+      alloc_minor = collect;
+      alloc_major = collect;
+    }
   in
   let profile = Gc.Memprof.start ~sampling_rate:1.0 tracker in
   Fun.protect f ~finally:(fun () ->

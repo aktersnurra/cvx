@@ -35,7 +35,8 @@ let solver ?(settings = default_settings) () : Solver.t =
         Error "OSQP: the program has cones other than zero and nonnegative"
       else
         Osqp.setup ~settings ~p:program.p ~q:program.q ~a:program.a
-          ~l:(lower program.cones program.b) ~u:program.b ()
+          ~l:(lower program.cones program.b)
+          ~u:program.b ()
         |> Result.map (fun osqp -> { osqp; cones = program.cones })
         |> error
 
@@ -45,7 +46,9 @@ let solver ?(settings = default_settings) () : Solver.t =
         else Osqp.update_matrices t.osqp ?p ?a ()
       in
       Result.bind matrices (fun () ->
-          Osqp.update_vectors t.osqp ?q ?l:(Option.map (lower t.cones) b) ?u:b ())
+          Osqp.update_vectors t.osqp ?q
+            ?l:(Option.map (lower t.cones) b)
+            ?u:b ())
       |> error
 
     let solve ?warm_start t : (Solver.raw, Solver.failure) result =

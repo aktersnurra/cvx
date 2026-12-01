@@ -10,7 +10,7 @@ type domain = Reals | Positive
 
 type numeric = {
   domain : domain;
-  value : float array -> float;  (* the atom at a point, summed *)
+  value : float array -> float; (* the atom at a point, summed *)
   problem : float array -> Cvx.Problem.t * (Cvx.Solution.t -> float);
       (* A problem that can only be solved through the atom's graph form, and
          how to read its optimum, which must equal [value]. The optimum is a
@@ -23,7 +23,7 @@ type t = {
   name : string;
   shape : shape;
   mono : mono;
-  source : string -> string;  (* OCaml source applying the atom *)
+  source : string -> string; (* OCaml source applying the atom *)
   numeric : numeric option;
 }
 
@@ -68,7 +68,8 @@ let concave ?(domain = Reals) ?source name mono f =
         };
   }
 
-let linear name mono source = { name; shape = Affine; mono; source; numeric = None }
+let linear name mono source =
+  { name; shape = Affine; mono; source; numeric = None }
 
 (* The last entry is the denominator, the rest the numerator. *)
 let split x =
@@ -140,13 +141,17 @@ let all =
     linear "index" Incr (fun e -> Printf.sprintf "(index %s 0)" e);
     linear "slice" Incr (fun e -> Printf.sprintf "(slice %s ~pos:0 ~len:1)" e);
     linear "concat" Incr (fun e -> Printf.sprintf "(concat [ %s ])" e);
-    linear "scale_nonneg" Incr (fun e -> Printf.sprintf "(scale_nonneg (nonneg 2.) %s)" e);
+    linear "scale_nonneg" Incr (fun e ->
+        Printf.sprintf "(scale_nonneg (nonneg 2.) %s)" e);
     linear "neg of sum" Decr (fun e -> Printf.sprintf "(neg (sum %s))" e);
     linear "scale" Nonmono (fun e -> Printf.sprintf "(scale 2. %s)" e);
-    linear "mul" Nonmono (fun e -> Printf.sprintf "(mul (mat [| [| 1. |] |]) %s)" e);
+    linear "mul" Nonmono (fun e ->
+        Printf.sprintf "(mul (mat [| [| 1. |] |]) %s)" e);
     linear "dot" Nonmono (fun e -> Printf.sprintf "(dot [| 1. |] %s)" e);
-    linear "dot_param" Nonmono (fun e -> Printf.sprintf "(dot_param (param \"p\" 1) %s)" e);
+    linear "dot_param" Nonmono (fun e ->
+        Printf.sprintf "(dot_param (param \"p\" 1) %s)" e);
     linear "affine" Nonmono (app "affine");
   ]
 
-let of_class shape mono = List.filter (fun a -> a.shape = shape && a.mono = mono) all
+let of_class shape mono =
+  List.filter (fun a -> a.shape = shape && a.mono = mono) all

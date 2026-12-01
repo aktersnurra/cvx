@@ -23,32 +23,40 @@ let accepted =
     ("convex below concave", "le (norm2 x) (sqrt y)");
     ("convex of convex increasing", "minimize (exp (norm1 x))");
     ("concave of concave increasing", "maximize (log (sqrt y))");
-    ("nonneg scaling of a curved term", "minimize (scale_nonneg (nonneg 2.) (norm1 x))");
+    ( "nonneg scaling of a curved term",
+      "minimize (scale_nonneg (nonneg 2.) (norm1 x))" );
     ("minimize the largest eigenvalue", "minimize (lambda_max (Sym.var 2))");
     ("maximize log det", "maximize (log_det (Sym.var 2))");
-    ("log det minus a trace", "maximize (sub (log_det (Sym.var 2)) (Sym.trace (Sym.var 2)))");
-    ("semidefinite constraint", "minimize (Sym.trace (Sym.var 2)) ~subject_to:[ Sym.psd (Sym.var 2) ]");
-    ("nonneg parameter on a convex term", "minimize (scale_nonneg (Nonneg.param \"g\") (norm1 x))");
-    ("nonneg parameter on a concave term", "maximize (scale_nonneg (Nonneg.param \"g\") (sqrt x))");
-    ("family elements stay polymorphic",
-     "let u = var_seq 3 2 in minimize (add (norm1 (get u 0)) (sum (get u 0)))");
-    ("let-bound variable stays polymorphic",
-     "let v = var 2 in minimize (add (norm1 v) (sum v))");
-    ("coerced function parameter",
-     "fun (v : (yes, yes) t) -> minimize (add (norm1 v) (affine v))");
+    ( "log det minus a trace",
+      "maximize (sub (log_det (Sym.var 2)) (Sym.trace (Sym.var 2)))" );
+    ( "semidefinite constraint",
+      "minimize (Sym.trace (Sym.var 2)) ~subject_to:[ Sym.psd (Sym.var 2) ]" );
+    ( "nonneg parameter on a convex term",
+      "minimize (scale_nonneg (Nonneg.param \"g\") (norm1 x))" );
+    ( "nonneg parameter on a concave term",
+      "maximize (scale_nonneg (Nonneg.param \"g\") (sqrt x))" );
+    ( "family elements stay polymorphic",
+      "let u = var_seq 3 2 in minimize (add (norm1 (get u 0)) (sum (get u 0)))"
+    );
+    ( "let-bound variable stays polymorphic",
+      "let v = var 2 in minimize (add (norm1 v) (sum v))" );
+    ( "coerced function parameter",
+      "fun (v : (yes, yes) t) -> minimize (add (norm1 v) (affine v))" );
     ( "README: solve",
       {|fun problem state ->
           let solver = Solver.first_supported [] in
           let x0 = param "x0" 4 in
           let compiled = compile ~solver problem |> Result.get_ok in
-          solve compiled ~params:[ bind x0 state ] |> Result.get_ok|} );
+          solve compiled ~params:[ bind x0 state ] |> Result.get_ok|}
+    );
     ( "lasso",
       {|fun a b lam ->
           let open Syntax in
           let x = var ~name:"x" 10 in
           minimize
             (sum_squares ((mat a *@ x) - vec b) + (nonneg lam * norm1 x))
-            ~subject_to:[ sum x ==. 1.; x >=. 0. ]|} );
+            ~subject_to:[ sum x ==. 1.; x >=. 0. ]|}
+    );
     ( "mpc",
       {|fun ~a ~b ~q ~r ~horizon:h ->
           let open Syntax in
@@ -62,14 +70,16 @@ let accepted =
               [ x.%(0) == x0;
                 for_all h (fun t ->
                     [ x.%(succ t) == (a *@ x.%(t)) + (b *@ u.%(t));
-                      norm2 u.%(t) <=. 1. ]) ]|} );
+                      norm2 u.%(t) <=. 1. ]) ]|}
+    );
     ( "utility",
       {|fun mu sigma ->
           let open Syntax in
           let w = var 5 in
           maximize
             (dot mu w - (nonneg 2. * quad_form w (psd sigma)) + log (sum w))
-            ~subject_to:[ sum w ==. 1. ]|} );
+            ~subject_to:[ sum w ==. 1. ]|}
+    );
   ]
 
 let rejected =
@@ -89,18 +99,22 @@ let rejected =
     ("matrix times a curved term", "mul (mat [| [| 1. |] |]) (norm1 x)");
     ("maximize the largest eigenvalue", "maximize (lambda_max (Sym.var 2))");
     ("minimize log det", "minimize (log_det (Sym.var 2))");
-    ("log det plus a largest eigenvalue", "add (log_det (Sym.var 2)) (lambda_max (Sym.var 2))");
+    ( "log det plus a largest eigenvalue",
+      "add (log_det (Sym.var 2)) (lambda_max (Sym.var 2))" );
     ("matrix where a vector is expected", "norm2 (Sym.var 2)");
     ("float where nonneg is required", "scale_nonneg 2. (norm1 x)");
-    ("nonneg parameter does not flip curvature", "maximize (scale_nonneg (Nonneg.param \"g\") (norm1 x))");
-    ("plain parameter where nonneg is required", "scale_nonneg (param \"g\" 1) (norm1 x)");
+    ( "nonneg parameter does not flip curvature",
+      "maximize (scale_nonneg (Nonneg.param \"g\") (norm1 x))" );
+    ( "plain parameter where nonneg is required",
+      "scale_nonneg (param \"g\" 1) (norm1 x)" );
     ("quad_form with a plain matrix", "quad_form x [| [| 1. |] |]");
-    ("README: convex minus convex", "let open Syntax in minimize (norm1 x - norm2 x)");
+    ( "README: convex minus convex",
+      "let open Syntax in minimize (norm1 x - norm2 x)" );
     ("README: convex bounded below", "let open Syntax in [ norm2 w >=. 1. ]");
-    ("integer arithmetic under Syntax",
-     "let open Syntax in let u = var_seq 3 2 in u.%(1 + 1)");
-    ("function parameter used at two curvatures",
-     "fun v -> minimize (add (norm1 v) v), maximize (add (log v) v)");
+    ( "integer arithmetic under Syntax",
+      "let open Syntax in let u = var_seq 3 2 in u.%(1 + 1)" );
+    ( "function parameter used at two curvatures",
+      "fun v -> minimize (add (norm1 v) v), maximize (add (log v) v)" );
   ]
 
 let () =
@@ -123,9 +137,12 @@ let () =
                    (max 0 (String.length msg - String.length clash + 1))
                    Fun.id)
             in
-            if not found then Alcotest.failf "%s fails for another reason: %s" body msg)
+            if not found then
+              Alcotest.failf "%s fails for another reason: %s" body msg)
   in
-  Alcotest.run ~argv:[| Sys.argv.(0) |] "Typing"
+  Alcotest.run
+    ~argv:[| Sys.argv.(0) |]
+    "Typing"
     [
       ("accepted", List.map accepts accepted);
       ("rejected", List.map rejects rejected);

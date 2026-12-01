@@ -4,16 +4,16 @@ open Sparse
 open Lin_expr
 
 type t = {
-  program : Cone_program.t;  (* with every parameter at zero *)
+  program : Cone_program.t; (* with every parameter at zero *)
   (* (i, p, c): entry i of the vector, or stored value i of the matrix, gets
      c * p added. *)
   p_params : (int * pref * float) list;
   q_params : (int * pref * float) list;
   a_params : (int * pref * float) list;
   b_params : (int * pref * float) list;
-  vars : (Expr.var * int) list;  (* user variable, first column *)
+  vars : (Expr.var * int) list; (* user variable, first column *)
   params : Expr.param list;
-  duals : (int * (int * int)) list;  (* constraint id, first row, rows *)
+  duals : (int * (int * int)) list; (* constraint id, first row, rows *)
   owners : int array;
       (* per row, the id of the constraint it came from, atoms included.
          From the objective, [objective_owner] for a row of an atom with a
@@ -31,17 +31,17 @@ type kind = Zero | Nonneg
 type state = {
   offsets : (int, int) Hashtbl.t;
   mutable nvars : int;
-  mutable owner : int;  (* of the rows being added *)
+  mutable owner : int; (* of the rows being added *)
   (* Blocks of rows with their owner, reversed. *)
   mutable zero : (int * row list) list;
   mutable nzero : int;
   mutable nonneg : (int * row list) list;
   mutable nnonneg : int;
   mutable soc : (int * row list) list;
-  mutable psds : (int * (int * row list)) list;  (* dimension first *)
-  mutable exps : (int * row list) list;  (* three rows each *)
+  mutable psds : (int * (int * row list)) list; (* dimension first *)
+  mutable exps : (int * row list) list; (* three rows each *)
   mutable powers : (float * (int * row list)) list;
-  mutable p_diag : (int * float * pref option) list;  (* column, weight, times *)
+  mutable p_diag : (int * float * pref option) list; (* column, weight, times *)
   mutable duals : (int * kind * int * int) list;
 }
 
@@ -126,7 +126,8 @@ let quadratic st ~weight ~by (z : Lin_expr.t) =
    form. *)
 let rec objective st ~weight ~by (e : Expr.t) : row =
   match e.node with
-  | Add (a, b) -> add_row (objective st ~weight ~by a) (objective st ~weight ~by b)
+  | Add (a, b) ->
+      add_row (objective st ~weight ~by a) (objective st ~weight ~by b)
   | Neg a -> objective st ~weight:(-.weight) ~by a
   | Scale (k, a) -> objective st ~weight:(weight *. k) ~by a
   | Scale_param (p, a) when by = None ->
@@ -163,9 +164,7 @@ let constrain st (c : Problem.constr) =
 
 (* Index into [m.values] of the entry stored at (row, col). *)
 let position (m : Csc.t) ~row ~col =
-  let rec find k =
-    if m.row_indices.(k) = row then k else find (k + 1)
-  in
+  let rec find k = if m.row_indices.(k) = row then k else find (k + 1) in
   find m.col_pointers.(col)
 
 let compile (problem : Problem.t) : (t, string) result =
@@ -206,7 +205,8 @@ let compile (problem : Problem.t) : (t, string) result =
         match problem.sense with Minimize -> 1.0 | Maximize -> -1.0
       in
       let obj = objective st ~weight ~by:None problem.objective in
-      List.iter (constrain st) (List.concat_map Problem.flatten problem.constraints);
+      List.iter (constrain st)
+        (List.concat_map Problem.flatten problem.constraints);
       obj
     with
     | exception Unsupported msg -> Error msg
@@ -231,14 +231,18 @@ let compile (problem : Problem.t) : (t, string) result =
         List.iteri
           (fun i (r : row) ->
             (* The row says s = r(x); in Ax + s = b form, A = -coefficients. *)
-            List.iter (fun (j, c) -> a_entries := (i, j, -.c) :: !a_entries) r.vars;
+            List.iter
+              (fun (j, c) -> a_entries := (i, j, -.c) :: !a_entries)
+              r.vars;
             List.iter
               (fun (j, p, c) ->
                 a_entries := (i, j, 0.0) :: !a_entries;
                 a_at := ((i, j), p, -.c) :: !a_at)
               r.pvars;
             b.(i) <- r.const;
-            List.iter (fun (p, c) -> b_params := (i, p, c) :: !b_params) r.pconst)
+            List.iter
+              (fun (p, c) -> b_params := (i, p, c) :: !b_params)
+              r.pconst)
           rows;
         let q = Array.make n 0.0 in
         List.iter (fun (j, c) -> q.(j) <- q.(j) +. c) obj.vars;
@@ -273,7 +277,8 @@ let compile (problem : Problem.t) : (t, string) result =
         | program ->
             let first_row = function Zero -> 0 | Nonneg -> st.nzero in
             let stored matrix =
-              List.map (fun ((i, j), p, c) -> (position matrix ~row:i ~col:j, p, c))
+              List.map (fun ((i, j), p, c) ->
+                  (position matrix ~row:i ~col:j, p, c))
             in
             Ok
               {
@@ -293,7 +298,7 @@ let compile (problem : Problem.t) : (t, string) result =
               })
 
 type data = {
-  p : Csc.t option;  (* None when no parameter sits in the matrix *)
+  p : Csc.t option; (* None when no parameter sits in the matrix *)
   q : float array;
   a : Csc.t option;
   b : float array;

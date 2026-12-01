@@ -39,7 +39,6 @@ let value e = (Cvx.evaluate e).(0)
 (* Sigma = [4 1; 1 2] with inverse [2 -1; -1 4] / 7, and mu = (0.1, 0.2). *)
 let sigma = Cvx.psd [| [| 4.; 1. |]; [| 1.; 2. |] |]
 let mu = [| 0.1; 0.2 |]
-
 let weights solver (f : Formulation.t) = f.weights (solved solver f.problem)
 
 (* With no limits the best ratio of excess return to volatility is at
@@ -52,40 +51,72 @@ let test_max_sharpe () =
   let check name ?risk_free ?limits expected =
     List.iter
       (fun (solver_name, solver) ->
-        close_arr (solver_name ^ ", " ^ name) expected
+        close_arr
+          (solver_name ^ ", " ^ name)
+          expected
           (weights solver (Formulation.max_sharpe ?risk_free ?limits ~mu sigma)))
       both
   in
   check "no risk-free return" [| 0.; 1. |];
   check "with a risk-free return" ~risk_free:0.05 [| -0.1; 1.1 |];
   check "long only" ~risk_free:0.05 ~limits:[ Long_only ] [| 0.; 1. |];
-  check "upper limit" ~risk_free:0.05 ~limits:[ Upper [| 1.; 0.8 |] ] [| 0.2; 0.8 |];
-  check "lower limit" ~risk_free:0.05 ~limits:[ Lower [| -0.02; 0. |] ] [| -0.02; 1.02 |];
+  check "upper limit" ~risk_free:0.05
+    ~limits:[ Upper [| 1.; 0.8 |] ]
+    [| 0.2; 0.8 |];
+  check "lower limit" ~risk_free:0.05
+    ~limits:[ Lower [| -0.02; 0. |] ]
+    [| -0.02; 1.02 |];
   (* |a| + |1 - a| <= 1.1 allows a short of 0.05. *)
   check "leverage" ~risk_free:0.05 ~limits:[ Leverage 1.1 ] [| -0.05; 1.05 |];
-  check "a limit that does not bind" ~risk_free:0.05 ~limits:[ Leverage 2. ] [| -0.1; 1.1 |];
-  (* The return is 0.2 - 0.1 a, so a floor of 0.22 asks for a <= -0.2. *)
-  check "return floor" ~risk_free:0.05 ~limits:[ Return_at_least 0.22 ] [| -0.2; 1.2 |];
-  check "a return floor that does not bind" ~risk_free:0.05
-    ~limits:[ Return_at_least 0.2 ]
+  check "a limit that does not bind" ~risk_free:0.05 ~limits:[ Leverage 2. ]
     [| -0.1; 1.1 |];
+  (* The return is 0.2 - 0.1 a, so a floor of 0.22 asks for a <= -0.2. *)
+  check "return floor" ~risk_free:0.05 ~limits:[ Return_at_least 0.22 ]
+    [| -0.2; 1.2 |];
+  check "a return floor that does not bind" ~risk_free:0.05
+    ~limits:[ Return_at_least 0.2 ] [| -0.1; 1.1 |];
   (* One factor, which the first asset alone loads on, then one for the
      second. *)
   check "exposure from below" ~risk_free:0.05
-    ~limits:[ Exposure { loadings = [| [| 1. |]; [| 0. |] |]; lower = [| 0.1 |]; upper = [| 1. |] } ]
+    ~limits:
+      [
+        Exposure
+          {
+            loadings = [| [| 1. |]; [| 0. |] |];
+            lower = [| 0.1 |];
+            upper = [| 1. |];
+          };
+      ]
     [| 0.1; 0.9 |];
   check "exposure from above" ~risk_free:0.05
     ~limits:
-      [ Exposure { loadings = [| [| 0. |]; [| 1. |] |]; lower = [| -10. |]; upper = [| 1.05 |] } ]
+      [
+        Exposure
+          {
+            loadings = [| [| 0. |]; [| 1. |] |];
+            lower = [| -10. |];
+            upper = [| 1.05 |];
+          };
+      ]
     [| -0.05; 1.05 |];
   (* a - (1 - a) / 2 = 0 leaves a = 1/3. *)
   check "neutral" ~risk_free:0.05
-    ~limits:[ Exposure { loadings = [| [| 1. |]; [| -0.5 |] |]; lower = [| 0. |]; upper = [| 0. |] } ]
+    ~limits:
+      [
+        Exposure
+          {
+            loadings = [| [| 1. |]; [| -0.5 |] |];
+            lower = [| 0. |];
+            upper = [| 0. |];
+          };
+      ]
     [| 1. /. 3.; 2. /. 3. |]
 
 (* No portfolio earns more than a risk-free return above every asset's. *)
 let test_max_sharpe_without_excess () =
-  let f = Formulation.max_sharpe ~risk_free:0.5 ~limits:[ Long_only ] ~mu sigma in
+  let f =
+    Formulation.max_sharpe ~risk_free:0.5 ~limits:[ Long_only ] ~mu sigma
+  in
   match Cvx.compile ~solver:scs f.problem |> ok |> Cvx.solve with
   | Error (Infeasible _) -> ()
   | _ -> Alcotest.fail "expected Infeasible"
@@ -99,8 +130,11 @@ let test_max_sharpe_unattained () =
   List.iter
     (fun (name, solver) ->
       let sol = solved solver f.problem in
-      Alcotest.(check bool) name true
-        (match f.weights sol with _ -> false | exception Invalid_argument _ -> true))
+      Alcotest.(check bool)
+        name true
+        (match f.weights sol with
+        | _ -> false
+        | exception Invalid_argument _ -> true))
     both
 
 let risk_contributions m w =
@@ -115,7 +149,9 @@ let risk_contributions m w =
    w_i (Sigma w)_i = b_i w'Sigma w. Uncorrelated, that is w_i proportional to
    sqrt b_i / sigma_i. *)
 let test_risk_parity () =
-  let diagonal = Cvx.psd [| [| 1.; 0.; 0. |]; [| 0.; 4.; 0. |]; [| 0.; 0.; 16. |] |] in
+  let diagonal =
+    Cvx.psd [| [| 1.; 0.; 0. |]; [| 0.; 4.; 0. |]; [| 0.; 0.; 16. |] |]
+  in
   (* Volatilities 1, 2, 4: weights (1, 1/2, 1/4) / (7/4). *)
   close_arr "equal shares, uncorrelated"
     [| 4. /. 7.; 2. /. 7.; 1. /. 7. |]
@@ -145,13 +181,18 @@ let risk_parity_shares_the_risk tc =
   let n = Array.length m in
   assume tc (n <= 6);
   let raw =
-    draw tc ~label:"budgets" (lists (floats ~min_value:0.1 ~max_value:1. ()) ~min_size:n ~max_size:n ())
+    draw tc ~label:"budgets"
+      (lists
+         (floats ~min_value:0.1 ~max_value:1. ())
+         ~min_size:n ~max_size:n ())
     |> Array.of_list
   in
   let sum = Array.fold_left ( +. ) 0. raw in
   let budgets = Array.map (fun b -> b /. sum) raw in
   let loose =
-    Cvx_scs.solver ~settings:{ Cvx_scs.default_settings with eps_abs = 1e-7; eps_rel = 1e-7 } ()
+    Cvx_scs.solver
+      ~settings:{ Cvx_scs.default_settings with eps_abs = 1e-7; eps_rel = 1e-7 }
+      ()
   in
   let f = Formulation.risk_parity ~budgets (Cvx.psd m) in
   match Result.bind (Cvx.compile ~solver:loose f.problem) Cvx.solve with
@@ -163,7 +204,9 @@ let risk_parity_shares_the_risk tc =
       Array.iteri
         (fun i share ->
           require tc
-            ~msg:(Printf.sprintf "asset %d carries %g of %g" i (share /. variance) budgets.(i))
+            ~msg:
+              (Printf.sprintf "asset %d carries %g of %g" i (share /. variance)
+                 budgets.(i))
             (Float.abs ((share /. variance) -. budgets.(i)) <= 1e-3))
         shares
 
@@ -178,11 +221,16 @@ let test_log_growth () =
   let w = var 2 in
   let sol =
     solved scs
-      (maximize (Return.log_growth outcomes w) ~subject_to:[ Limit.budget w; Limit.long_only w ])
+      (maximize
+         (Return.log_growth outcomes w)
+         ~subject_to:[ Limit.budget w; Limit.long_only w ])
   in
   close_arr "the Kelly fraction" [| 0.2; 0.8 |] (Solution.value sol w);
-  close "growth rate" ((0.6 *. Float.log 1.2) +. (0.4 *. Float.log 0.8)) (Solution.objective sol);
-  close "at given weights" (0.6 *. Float.log 1.5 +. (0.4 *. Float.log 0.5))
+  close "growth rate"
+    ((0.6 *. Float.log 1.2) +. (0.4 *. Float.log 0.8))
+    (Solution.objective sol);
+  close "at given weights"
+    ((0.6 *. Float.log 1.5) +. (0.4 *. Float.log 0.5))
     (value (Return.log_growth outcomes (vec [| 0.5; 0.5 |])))
 
 (* The forecast of asset 1 is uncertain: its worst case is 0.2 less the
@@ -206,7 +254,8 @@ let test_worst_case_expected () =
   check "a large radius" 0.2 [| 1.; 0. |];
   (* 0.1 * 0.5 + 0.2 * 0.5 - 0.05 * 0.5 *)
   close "at given weights" 0.125
-    (value (Return.worst_case_expected mu ~radius:0.05 ~shape (vec [| 0.5; 0.5 |])))
+    (value
+       (Return.worst_case_expected mu ~radius:0.05 ~shape (vec [| 0.5; 0.5 |])))
 
 (* A benchmark that is itself a portfolio, (0.3, 0.7), is tracked exactly by
    those weights, which are the only ones: the three periods tell the two
@@ -214,10 +263,14 @@ let test_worst_case_expected () =
 let test_tracking_scenarios () =
   let open Cvx in
   let returns = [| [| 0.1; 0. |]; [| -0.2; 0.05 |]; [| 0.3; 0.1 |] |] in
-  let benchmark = Array.map (fun r -> (0.3 *. r.(0)) +. (0.7 *. r.(1))) returns in
+  let benchmark =
+    Array.map (fun r -> (0.3 *. r.(0)) +. (0.7 *. r.(1))) returns
+  in
   let w = var 2 in
   let problem =
-    minimize (Risk.empirical_tracking_error returns ~benchmark w) ~subject_to:[ Limit.budget w ]
+    minimize
+      (Risk.empirical_tracking_error returns ~benchmark w)
+      ~subject_to:[ Limit.budget w ]
   in
   List.iter
     (fun (name, solver) ->
@@ -229,23 +282,39 @@ let test_tracking_scenarios () =
      (0.01 + 0.04 + 0.09) / 3. *)
   close "at given weights" (0.14 /. 3.)
     (value
-       (Risk.empirical_tracking_error returns ~benchmark:[| 0.; 0.; 0. |] (vec [| 1.; 0. |])))
+       (Risk.empirical_tracking_error returns ~benchmark:[| 0.; 0.; 0. |]
+          (vec [| 1.; 0. |])))
 
-let raises f = match f () with _ -> false | exception Invalid_argument _ -> true
+let raises f =
+  match f () with _ -> false | exception Invalid_argument _ -> true
 
 let test_inputs () =
   let rejected name f = Alcotest.(check bool) name true (raises f) in
-  rejected "a budget per asset" (fun () -> Formulation.risk_parity ~budgets:[| 1. |] sigma);
-  rejected "a budget of zero" (fun () -> Formulation.risk_parity ~budgets:[| 1.; 0. |] sigma);
-  rejected "a return per asset" (fun () -> Formulation.max_sharpe ~mu:[| 0.1 |] sigma);
+  rejected "a budget per asset" (fun () ->
+      Formulation.risk_parity ~budgets:[| 1. |] sigma);
+  rejected "a budget of zero" (fun () ->
+      Formulation.risk_parity ~budgets:[| 1.; 0. |] sigma);
+  rejected "a return per asset" (fun () ->
+      Formulation.max_sharpe ~mu:[| 0.1 |] sigma);
   rejected "an exposure limit per factor" (fun () ->
       Formulation.max_sharpe
         ~limits:
-          [ Exposure { loadings = [| [| 1. |]; [| 0. |] |]; lower = [| 0.; 0. |]; upper = [| 1. |] } ]
+          [
+            Exposure
+              {
+                loadings = [| [| 1. |]; [| 0. |] |];
+                lower = [| 0.; 0. |];
+                upper = [| 1. |];
+              };
+          ]
         ~mu sigma);
   rejected "loadings per asset" (fun () ->
       Formulation.max_sharpe
-        ~limits:[ Exposure { loadings = [| [| 1. |] |]; lower = [| 0. |]; upper = [| 1. |] } ]
+        ~limits:
+          [
+            Exposure
+              { loadings = [| [| 1. |] |]; lower = [| 0. |]; upper = [| 1. |] };
+          ]
         ~mu sigma);
   rejected "a limit per asset" (fun () ->
       Formulation.max_sharpe ~limits:[ Upper [| 1. |] ] ~mu sigma);
@@ -256,7 +325,9 @@ let test_inputs () =
 
 let () =
   let case name f = Alcotest.test_case name `Quick f in
-  let few f () = run_hegel_test ~settings:(Hegel.Settings.create ~test_cases:30 ()) f in
+  let few f () =
+    run_hegel_test ~settings:(Hegel.Settings.create ~test_cases:30 ()) f
+  in
   Alcotest.run "Formulations"
     [
       ( "max Sharpe",

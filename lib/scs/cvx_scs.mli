@@ -1,5 +1,5 @@
-(** SCS as a solver for {!Cvx}. Handles every cone in
-    {!Cvx.Cone_program.cones}. *)
+(** SCS as a solver for {!Cvx}. Handles every cone in {!Cvx.Cone_program.cones}.
+*)
 
 type settings = Scs.settings
 

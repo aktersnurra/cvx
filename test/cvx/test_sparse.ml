@@ -19,7 +19,8 @@ let dense_of_csc (c : Csc.t) =
 
 let count_matrix p m =
   Array.fold_left
-    (fun acc row -> Array.fold_left (fun acc v -> if p v then acc + 1 else acc) acc row)
+    (fun acc row ->
+      Array.fold_left (fun acc v -> if p v then acc + 1 else acc) acc row)
     0 m
 
 let require_well_formed tc (c : Csc.t) =
@@ -78,9 +79,12 @@ let triplets_well_formed tc =
 
 let triplets_store_every_position tc =
   let nrows, ncols, entries = triplets tc in
-  let positions = List.sort_uniq compare (List.map (fun (i, j, _) -> (i, j)) entries) in
+  let positions =
+    List.sort_uniq compare (List.map (fun (i, j, _) -> (i, j)) entries)
+  in
   let c = Csc.of_triplets ~nrows ~ncols entries in
-  require_equal tc Sexplib0.Sexp_conv.sexp_of_int (Csc.nnz c) (List.length positions)
+  require_equal tc Sexplib0.Sexp_conv.sexp_of_int (Csc.nnz c)
+    (List.length positions)
 
 (* The pattern must not depend on the values, zeros included: a later update
    writes new values into the same slots. *)
@@ -89,13 +93,17 @@ let triplets_pattern_ignores_values tc =
   let others =
     List.map
       (fun (i, j, _) ->
-        let v = draw tc ~label:"v" (one_of [ finite; floats ~min_value:0.0 ~max_value:0.0 () ]) in
+        let v =
+          draw tc ~label:"v"
+            (one_of [ finite; floats ~min_value:0.0 ~max_value:0.0 () ])
+        in
         (i, j, v))
       entries
   in
   let a = Csc.of_triplets ~nrows ~ncols entries in
   let b = Csc.of_triplets ~nrows ~ncols others in
-  require tc ~msg:"same positions gave different patterns" (Csc.same_pattern a b);
+  require tc ~msg:"same positions gave different patterns"
+    (Csc.same_pattern a b);
   require tc ~msg:"row indices differ" (a.row_indices = b.row_indices);
   require tc ~msg:"column pointers differ" (a.col_pointers = b.col_pointers)
 
@@ -117,7 +125,8 @@ let triplets_reject_bad_input tc =
   let i, j, v = bad in
   note tc (Printf.sprintf "bad entry: (%d, %d, %f)" i j v);
   require tc ~msg:"bad entry accepted"
-    (raises_invalid_argument (fun () -> Csc.of_triplets ~nrows ~ncols [ (0, 0, 1.0); bad ]))
+    (raises_invalid_argument (fun () ->
+         Csc.of_triplets ~nrows ~ncols [ (0, 0, 1.0); bad ]))
 
 let same_pattern_detects_a_moved_entry tc =
   let nrows = dimension tc "nrows" and ncols = dimension tc "ncols" in
@@ -135,16 +144,24 @@ let upper_triangle_keeps_upper_only tc =
   let m = square tc ~elements:finite in
   let u = Csc.upper_triangle (Csc.of_dense m) in
   let expected =
-    Array.mapi (fun i row -> Array.mapi (fun j v -> if j >= i then v else 0.0) row) m
+    Array.mapi
+      (fun i row -> Array.mapi (fun j v -> if j >= i then v else 0.0) row)
+      m
   in
   require_well_formed tc u;
   require tc ~msg:"not upper triangular" (Csc.is_upper_triangular u);
   require tc ~msg:"upper triangle changed" (dense_of_csc u = expected)
 
 let is_upper_triangular_matches_dense tc =
-  let m = square tc ~elements:(one_of [ finite; floats ~min_value:0.0 ~max_value:0.0 () ]) in
+  let m =
+    square tc
+      ~elements:(one_of [ finite; floats ~min_value:0.0 ~max_value:0.0 () ])
+  in
   let below = ref false in
-  Array.iteri (fun i row -> Array.iteri (fun j v -> if j < i && v <> 0.0 then below := true) row) m;
+  Array.iteri
+    (fun i row ->
+      Array.iteri (fun j v -> if j < i && v <> 0.0 then below := true) row)
+    m;
   require tc ~msg:"disagrees with the dense matrix"
     (Csc.is_upper_triangular (Csc.of_dense m) = not !below)
 
@@ -181,16 +198,27 @@ let csc_eps_drops_small_entries tc =
 
 let csc_rejects_non_finite tc =
   let m = rectangular tc ~elements:finite in
-  let i = draw tc ~label:"i" (integers ~min_value:0 ~max_value:(Array.length m - 1) ()) in
-  let j = draw tc ~label:"j" (integers ~min_value:0 ~max_value:(Array.length m.(0) - 1) ()) in
-  m.(i).(j) <- draw_silent tc (sampled_from [ Float.nan; Float.infinity; Float.neg_infinity ]);
+  let i =
+    draw tc ~label:"i"
+      (integers ~min_value:0 ~max_value:(Array.length m - 1) ())
+  in
+  let j =
+    draw tc ~label:"j"
+      (integers ~min_value:0 ~max_value:(Array.length m.(0) - 1) ())
+  in
+  m.(i).(j) <-
+    draw_silent tc
+      (sampled_from [ Float.nan; Float.infinity; Float.neg_infinity ]);
   require tc ~msg:"non-finite entry accepted"
     (raises_invalid_argument (fun () -> Csc.of_dense m))
 
 let csc_rejects_ragged tc =
   let m = rectangular tc ~elements:finite in
   assume tc (Array.length m >= 2);
-  let i = draw tc ~label:"row" (integers ~min_value:1 ~max_value:(Array.length m - 1) ()) in
+  let i =
+    draw tc ~label:"row"
+      (integers ~min_value:1 ~max_value:(Array.length m - 1) ())
+  in
   m.(i) <- Array.append m.(i) [| 1.0 |];
   require tc ~msg:"ragged matrix accepted"
     (raises_invalid_argument (fun () -> Csc.of_dense m))
@@ -248,10 +276,13 @@ let () =
     [
       ( "Csc.of_triplets",
         [
-          case "sums triplets at each position" (property triplets_sum_at_each_position);
+          case "sums triplets at each position"
+            (property triplets_sum_at_each_position);
           case "layout is well formed" (property triplets_well_formed);
-          case "stores every position given" (property triplets_store_every_position);
-          case "pattern ignores values" (property triplets_pattern_ignores_values);
+          case "stores every position given"
+            (property triplets_store_every_position);
+          case "pattern ignores values"
+            (property triplets_pattern_ignores_values);
           case "rejects bad input" (property triplets_reject_bad_input);
           case "same_pattern detects a moved entry"
             (property same_pattern_detects_a_moved_entry);
@@ -260,7 +291,8 @@ let () =
         ] );
       ( "Csc.upper_triangle",
         [
-          case "keeps the upper triangle only" (property upper_triangle_keeps_upper_only);
+          case "keeps the upper triangle only"
+            (property upper_triangle_keeps_upper_only);
           case "is_upper_triangular matches dense"
             (property is_upper_triangular_matches_dense);
         ] );

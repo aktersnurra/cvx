@@ -36,7 +36,10 @@ let test_projection () =
 let test_lambda_max () =
   let open Cvx in
   let open Syntax in
-  let a = Sym.const [| [| 2.0; 1.0; 0.0 |]; [| 1.0; 2.0; 0.0 |]; [| 0.0; 0.0; -5.0 |] |] in
+  let a =
+    Sym.const
+      [| [| 2.0; 1.0; 0.0 |]; [| 1.0; 2.0; 0.0 |]; [| 0.0; 0.0; -5.0 |] |]
+  in
   let s = var 1 in
   let sol = solved (minimize s ~subject_to:[ lambda_max a <= s ]) in
   close "lambda_max" 3.0 (Solution.value sol s).(0);
@@ -56,7 +59,10 @@ let test_log_det_value () =
 let test_log_det_three () =
   let open Cvx in
   let open Syntax in
-  let a = Sym.const [| [| 4.0; 1.0; 0.0 |]; [| 1.0; 3.0; 1.0 |]; [| 0.0; 1.0; 2.0 |] |] in
+  let a =
+    Sym.const
+      [| [| 4.0; 1.0; 0.0 |]; [| 1.0; 3.0; 1.0 |]; [| 0.0; 1.0; 2.0 |] |]
+  in
   let s = var 1 in
   let sol = solved (maximize s ~subject_to:[ s <= log_det a ]) in
   close "log_det" (Float.log 18.0) (Solution.value sol s).(0)
@@ -64,24 +70,39 @@ let test_log_det_three () =
 (* tr(C X) counts both triangles of C, which need not be symmetric. *)
 let test_dot_and_entries () =
   let open Cvx in
-  let x = Sym.const [| [| 1.0; 2.0; 3.0 |]; [| 2.0; 4.0; 5.0 |]; [| 3.0; 5.0; 6.0 |] |] in
-  let c = [| [| 1.0; 10.0; 0.0 |]; [| 0.0; 1.0; 100.0 |]; [| 1000.0; 0.0; 1.0 |] |] in
+  let x =
+    Sym.const
+      [| [| 1.0; 2.0; 3.0 |]; [| 2.0; 4.0; 5.0 |]; [| 3.0; 5.0; 6.0 |] |]
+  in
+  let c =
+    [| [| 1.0; 10.0; 0.0 |]; [| 0.0; 1.0; 100.0 |]; [| 1000.0; 0.0; 1.0 |] |]
+  in
   close "dot" (11.0 +. 20.0 +. 500.0 +. 3000.0) (evaluate (Sym.dot c x)).(0);
-  Alcotest.(check (array (float 0.))) "entries"
+  Alcotest.(check (array (float 0.)))
+    "entries"
     [| 1.; 2.; 3.; 2.; 4.; 5.; 3.; 5.; 6. |]
     (evaluate (Sym.entries x));
-  Alcotest.(check (array (float 0.))) "diag" [| 1.; 4.; 6. |] (evaluate (Sym.diag x));
+  Alcotest.(check (array (float 0.)))
+    "diag" [| 1.; 4.; 6. |]
+    (evaluate (Sym.diag x));
   close "trace" 11.0 (evaluate (Sym.trace x)).(0);
   close "get" 5.0 (evaluate (Sym.get x 1 2)).(0);
   close "get mirrored" 5.0 (evaluate (Sym.get x 2 1)).(0);
-  let raises f = match f () with _ -> false | exception Invalid_argument _ -> true in
-  Alcotest.(check bool) "not symmetric" true
+  let raises f =
+    match f () with _ -> false | exception Invalid_argument _ -> true
+  in
+  Alcotest.(check bool)
+    "not symmetric" true
     (raises (fun () -> Sym.const [| [| 1.0; 2.0 |]; [| 3.0; 1.0 |] |]));
-  Alcotest.(check bool) "not square" true (raises (fun () -> Sym.const [| [| 1.0; 2.0 |] |]));
-  Alcotest.(check bool) "sizes differ" true
+  Alcotest.(check bool)
+    "not square" true
+    (raises (fun () -> Sym.const [| [| 1.0; 2.0 |] |]));
+  Alcotest.(check bool)
+    "sizes differ" true
     (raises (fun () -> Sym.add (Sym.var 2) (Sym.var 3)));
   Alcotest.(check bool) "outside" true (raises (fun () -> Sym.get x 0 3));
-  Alcotest.(check bool) "vector entry" true
+  Alcotest.(check bool)
+    "vector entry" true
     (raises (fun () -> Sym.init 2 (fun _ _ -> var 2)))
 
 (* Maximizing log det X - tr(S X) gives X = S^-1. With S = [[2, 1], [1, 2]]
@@ -104,7 +125,9 @@ let test_schur_complement () =
   let open Cvx in
   let open Syntax in
   let x = var 1 and t = var 1 in
-  let block = Sym.init 2 (fun i j -> if i = 0 then const 1. else if j = 0 then x else t) in
+  let block =
+    Sym.init 2 (fun i j -> if i = 0 then const 1. else if j = 0 then x else t)
+  in
   let sol = solved (minimize t ~subject_to:[ Sym.psd block; x ==. 3. ]) in
   close "t" 9.0 (Solution.value sol t).(0)
 
@@ -120,14 +143,19 @@ let test_trace () =
     solved (minimize (Sym.trace x) ~subject_to:[ above; Sym.get x 0 1 ==. 2. ])
   in
   close_matrix "X" [| [| 3.0; 2.0 |]; [| 2.0; 3.0 |] |] (Solution.sym sol x);
-  close "diag" 6.0 (Array.fold_left ( +. ) 0.0 (Solution.value sol (Sym.diag x)))
+  close "diag" 6.0
+    (Array.fold_left ( +. ) 0.0 (Solution.value sol (Sym.diag x)))
 
 let test_osqp_refuses () =
   let open Cvx in
   let x = Sym.var 2 in
-  match compile ~solver:(Cvx_osqp.solver ()) (minimize (Sym.trace x) ~subject_to:[ Sym.psd x ]) with
+  match
+    compile ~solver:(Cvx_osqp.solver ())
+      (minimize (Sym.trace x) ~subject_to:[ Sym.psd x ])
+  with
   | Error (Unsupported msg) ->
-      Alcotest.(check string) "message"
+      Alcotest.(check string)
+        "message"
         "OSQP does not support the semidefinite cone this problem needs" msg
   | _ -> Alcotest.fail "expected Unsupported"
 
@@ -139,11 +167,15 @@ let test_infeasible () =
     compile ~solver:scs
       (minimize (Sym.trace x)
          ~subject_to:
-           [ Constraint.named "psd" (Sym.psd x); Constraint.named "corner" (Sym.get x 0 0 <=. -1.) ])
+           [
+             Constraint.named "psd" (Sym.psd x);
+             Constraint.named "corner" (Sym.get x 0 0 <=. -1.);
+           ])
     |> ok |> Cvx.solve
   with
   | Error (Infeasible names) ->
-      Alcotest.(check (list string)) "names" [ "corner"; "psd" ] (List.sort compare names)
+      Alcotest.(check (list string))
+        "names" [ "corner"; "psd" ] (List.sort compare names)
   | _ -> Alcotest.fail "expected Infeasible"
 
 let () =

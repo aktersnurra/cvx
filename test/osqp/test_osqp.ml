@@ -11,9 +11,7 @@ let test_problem () =
   let u = [| 1.0; 0.7; 0.7 |] in
   (p, q, a, l, u)
 
-let unwrap = function
-  | Ok x -> x
-  | Error _ -> Alcotest.fail "unexpected error"
+let unwrap = function Ok x -> x | Error _ -> Alcotest.fail "unexpected error"
 
 let test_solve () =
   let p, q, a, l, u = test_problem () in
@@ -28,16 +26,31 @@ let test_accuracy () =
   let p, q, a, l, u = test_problem () in
   let solve max_iter =
     let settings =
-      { settings with max_iter; eps_abs = 1e-9; eps_rel = 1e-9; polishing = false;
-        adaptive_rho = 0; check_termination = 1 }
+      {
+        settings with
+        max_iter;
+        eps_abs = 1e-9;
+        eps_rel = 1e-9;
+        polishing = false;
+        adaptive_rho = 0;
+        check_termination = 1;
+      }
     in
     Osqp.solve (Osqp.setup ~settings ~p ~q ~a ~l ~u () |> unwrap)
   in
   let outcomes = List.init 400 (fun i -> solve (i + 1)) in
   let count f = List.length (List.filter f outcomes) in
-  let inaccurate = count (function Ok (s : Osqp.solution) -> not s.accurate | _ -> false) in
-  let accurate = count (function Ok (s : Osqp.solution) -> s.accurate | _ -> false) in
-  let failed = count (function Error (Osqp.Solve_failed Max_iter_reached) -> true | _ -> false) in
+  let inaccurate =
+    count (function Ok (s : Osqp.solution) -> not s.accurate | _ -> false)
+  in
+  let accurate =
+    count (function Ok (s : Osqp.solution) -> s.accurate | _ -> false)
+  in
+  let failed =
+    count (function
+      | Error (Osqp.Solve_failed Max_iter_reached) -> true
+      | _ -> false)
+  in
   Alcotest.(check bool) "some fail" true (failed > 0);
   Alcotest.(check bool) "some are inaccurate" true (inaccurate > 0);
   Alcotest.(check bool) "some are accurate" true (accurate > 0);
@@ -66,13 +79,18 @@ let test_update_matrices () =
   let t = Osqp.setup ~settings ~p ~q ~a ~l ~u () |> unwrap in
   let _ = Osqp.solve t |> unwrap in
   (* With P = I the optimum of the same constraints moves to (0.5, 0.5). *)
-  let p' = Csc.of_triplets ~nrows:2 ~ncols:2 [ (0, 0, 1.0); (0, 1, 0.0); (1, 1, 1.0) ] in
+  let p' =
+    Csc.of_triplets ~nrows:2 ~ncols:2 [ (0, 0, 1.0); (0, 1, 0.0); (1, 1, 1.0) ]
+  in
   Osqp.update_matrices t ~p:p' () |> unwrap;
   let sol = Osqp.solve t |> unwrap in
   Alcotest.(check (float 1e-2)) "x[0]" 0.5 sol.x.(0);
   Alcotest.(check (float 1e-2)) "x[1]" 0.5 sol.x.(1)
 
-let is_invalid_data = function Error (Osqp.Invalid_data _) -> true | _ -> false
+let is_invalid_data = function
+  | Error (Osqp.Invalid_data _) -> true
+  | _ -> false
+
 let rejected name r = Alcotest.(check bool) name true (is_invalid_data r)
 
 (* The solver fixes the sparsity pattern at setup. New values on a different
@@ -130,7 +148,9 @@ let test_rejects_wrong_lengths () =
 let test_more_constraints_than_variables () =
   let m = 20 in
   let p = Csc.of_triplets ~nrows:1 ~ncols:1 [ (0, 0, 2.0) ] in
-  let a = Csc.of_triplets ~nrows:m ~ncols:1 (List.init m (fun i -> (i, 0, 1.0))) in
+  let a =
+    Csc.of_triplets ~nrows:m ~ncols:1 (List.init m (fun i -> (i, 0, 1.0)))
+  in
   let l = Array.init m (fun i -> float_of_int (i + 1) /. float_of_int m) in
   let u = Array.make m 1e30 in
   for _ = 1 to 20 do
@@ -170,8 +190,10 @@ let () =
           Alcotest.test_case "more constraints than variables" `Quick
             test_more_constraints_than_variables;
         ] );
-      ("warm_start", [ Alcotest.test_case "matches initial solve" `Quick test_warm_start ]);
-      ("update_vectors", [ Alcotest.test_case "change q" `Quick test_update_vectors ]);
+      ( "warm_start",
+        [ Alcotest.test_case "matches initial solve" `Quick test_warm_start ] );
+      ( "update_vectors",
+        [ Alcotest.test_case "change q" `Quick test_update_vectors ] );
       ( "update_matrices",
         [
           Alcotest.test_case "change p" `Quick test_update_matrices;

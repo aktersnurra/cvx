@@ -9,7 +9,12 @@ open Portfolio
 let osqp =
   Cvx_osqp.solver
     ~settings:
-      { Cvx_osqp.default_settings with eps_abs = 1e-9; eps_rel = 1e-9; polishing = true }
+      {
+        Cvx_osqp.default_settings with
+        eps_abs = 1e-9;
+        eps_rel = 1e-9;
+        polishing = true;
+      }
     ()
 
 let scs =
@@ -41,7 +46,9 @@ let mu = [| 0.1; 0.2 |]
 let test_minimum_variance () =
   let open Cvx in
   let w = var ~name:"w" 2 in
-  let problem = minimize (Risk.variance sigma w) ~subject_to:[ Limit.budget w ] in
+  let problem =
+    minimize (Risk.variance sigma w) ~subject_to:[ Limit.budget w ]
+  in
   List.iter
     (fun (name, solver) ->
       let sol = solved solver problem in
@@ -51,8 +58,12 @@ let test_minimum_variance () =
   (* Uncorrelated assets are held in inverse proportion to their variance:
      (1, 1/2, 1/4) / (7/4). *)
   let w = var 3 in
-  let diagonal = psd [| [| 1.; 0.; 0. |]; [| 0.; 2.; 0. |]; [| 0.; 0.; 4. |] |] in
-  let problem = minimize (Risk.variance diagonal w) ~subject_to:[ Limit.budget w ] in
+  let diagonal =
+    psd [| [| 1.; 0.; 0. |]; [| 0.; 2.; 0. |]; [| 0.; 0.; 4. |] |]
+  in
+  let problem =
+    minimize (Risk.variance diagonal w) ~subject_to:[ Limit.budget w ]
+  in
   List.iter
     (fun (name, solver) ->
       close_arr (name ^ " diagonal")
@@ -77,10 +88,12 @@ let test_mean_variance () =
       ~subject_to:[ Limit.budget w ]
   in
   (* At g = 1: l = -3.325, w = (0.475, 1.525) / 2. *)
-  close_arr "the formula at g = 1" [| 0.2375; 0.7625 |] (mean_variance_weights 1.);
+  close_arr "the formula at g = 1" [| 0.2375; 0.7625 |]
+    (mean_variance_weights 1.);
   List.iter
     (fun (name, solver) ->
-      close_arr name [| 0.2375; 0.7625 |] (Solution.value (solved solver problem) w))
+      close_arr name [| 0.2375; 0.7625 |]
+        (Solution.value (solved solver problem) w))
     both
 
 (* The whole frontier from one compiled problem, with the risk aversion as a
@@ -101,8 +114,9 @@ let test_frontier () =
       List.iter
         (fun g ->
           let sol = solve compiled ~params:[ Nonneg.bind gamma g ] |> ok in
-          close_arr (Printf.sprintf "%s, gamma = %g" name g) (mean_variance_weights g)
-            (Solution.value sol w))
+          close_arr
+            (Printf.sprintf "%s, gamma = %g" name g)
+            (mean_variance_weights g) (Solution.value sol w))
         [ 0.5; 1.; 2.; 5.; 20. ])
     both
 
@@ -114,13 +128,19 @@ let test_limits () =
     let problem = maximize (Return.expected mu w) ~subject_to:(limits w) in
     List.iter
       (fun (solver_name, solver) ->
-        close_arr (solver_name ^ ", " ^ name) expected
+        close_arr
+          (solver_name ^ ", " ^ name)
+          expected
           (Solution.value (solved solver problem) w))
       both
   in
-  check "long only" (fun w -> [ Limit.budget w; Limit.long_only w ]) [| 0.; 1. |];
+  check "long only"
+    (fun w -> [ Limit.budget w; Limit.long_only w ])
+    [| 0.; 1. |];
   (* |w0| + |w1| <= 1.5 with w0 + w1 = 1 allows a short of 0.25. *)
-  check "leverage" (fun w -> [ Limit.budget w; Limit.leverage w 1.5 ]) [| -0.25; 1.25 |];
+  check "leverage"
+    (fun w -> [ Limit.budget w; Limit.leverage w 1.5 ])
+    [| -0.25; 1.25 |];
   check "dollar neutral"
     (fun w -> [ Limit.dollar_neutral w; Limit.leverage w 1. ])
     [| -0.5; 0.5 |];
@@ -129,10 +149,16 @@ let test_limits () =
     (fun w -> [ Limit.dollar_neutral w; Limit.leverage w 1. ])
     [| -0.5; 0.5 |];
   check "bounds"
-    (fun w -> [ Limit.budget w; Limit.bounds ~lower:[| 0.; 0. |] ~upper:[| 1.; 0.6 |] w ])
+    (fun w ->
+      [
+        Limit.budget w; Limit.bounds ~lower:[| 0.; 0. |] ~upper:[| 1.; 0.6 |] w;
+      ])
     [| 0.4; 0.6 |];
   check "lower bound"
-    (fun w -> [ Limit.budget w; Limit.bounds ~lower:[| 0.3; 0. |] ~upper:[| 1.; 1. |] w ])
+    (fun w ->
+      [
+        Limit.budget w; Limit.bounds ~lower:[| 0.3; 0. |] ~upper:[| 1.; 1. |] w;
+      ])
     [| 0.3; 0.7 |]
 
 (* An infeasible problem is reported in the words of the limits. A solver's
@@ -146,7 +172,8 @@ let test_limit_names () =
     List.iter
       (fun (solver_name, solver) ->
         match
-          compile ~solver (minimize (Risk.variance sigma w) ~subject_to:limits) |> ok |> solve
+          compile ~solver (minimize (Risk.variance sigma w) ~subject_to:limits)
+          |> ok |> solve
         with
         | Error (Infeasible names) ->
             List.iter
@@ -159,7 +186,9 @@ let test_limit_names () =
       both
   in
   conflict "budget against upper bounds"
-    [ Limit.budget w; Limit.bounds ~lower:[| -1.; -1. |] ~upper:[| 0.3; 0.3 |] w ]
+    [
+      Limit.budget w; Limit.bounds ~lower:[| -1.; -1. |] ~upper:[| 0.3; 0.3 |] w;
+    ]
     [ "budget"; "upper bound" ];
   conflict "budget against lower bounds"
     [ Limit.budget w; Limit.bounds ~lower:[| 0.6; 0.6 |] ~upper:[| 2.; 2. |] w ]
@@ -171,23 +200,34 @@ let test_limit_names () =
     [ Limit.budget w; Limit.leverage w 0.5 ]
     [ "budget"; "leverage" ];
   conflict "long only against dollar neutral and a floor"
-    [ Limit.long_only w; Limit.dollar_neutral w; Constraint.named "floor" (ge (index w 0) (const 1.)) ]
+    [
+      Limit.long_only w;
+      Limit.dollar_neutral w;
+      Constraint.named "floor" (ge (index w 0) (const 1.));
+    ]
     [ "long only"; "dollar neutral"; "floor" ]
 
 (* The least volatile portfolio is the least variable one. *)
 let test_volatility () =
   let open Cvx in
   let w = var 2 in
-  let sol = solved scs (minimize (Risk.volatility sigma w) ~subject_to:[ Limit.budget w ]) in
+  let sol =
+    solved scs
+      (minimize (Risk.volatility sigma w) ~subject_to:[ Limit.budget w ])
+  in
   close_arr "weights" [| 0.25; 0.75 |] (Solution.value sol w);
   close "volatility" (Float.sqrt 1.75) (Solution.objective sol);
   (* A risk-free world has no volatility. *)
   let nothing = psd [| [| 0.; 0. |]; [| 0.; 0. |] |] in
-  close "zero covariance" 0. (evaluate (Risk.volatility nothing (vec [| 1.; 2. |]))).(0)
+  close "zero covariance" 0.
+    (evaluate (Risk.volatility nothing (vec [| 1.; 2. |]))).(0)
 
 let quadratic m w =
   let total = ref 0. in
-  Array.iteri (fun i row -> Array.iteri (fun j v -> total := !total +. (w.(i) *. v *. w.(j))) row) m;
+  Array.iteri
+    (fun i row ->
+      Array.iteri (fun j v -> total := !total +. (w.(i) *. v *. w.(j))) row)
+    m;
   !total
 
 let near a b = Float.abs (a -. b) <= 1e-9 *. (1. +. Float.abs a +. Float.abs b)
@@ -201,9 +241,11 @@ let variance_is_the_quadratic_form tc =
   let w = vector tc "w" ~elements:entries (Array.length m) in
   let expected = quadratic m w in
   let s = Cvx.psd m and w' = Cvx.vec w in
-  require tc ~msg:"variance" (near expected (Cvx.evaluate (Risk.variance s w')).(0));
+  require tc ~msg:"variance"
+    (near expected (Cvx.evaluate (Risk.variance s w')).(0));
   let volatility = (Cvx.evaluate (Risk.volatility s w')).(0) in
-  require tc ~msg:"volatility squared" (near expected (volatility *. volatility))
+  require tc ~msg:"volatility squared"
+    (near expected (volatility *. volatility))
 
 (* w'(F Omega F' + D)w, with the n x n matrix assembled here and never by the
    library. *)
@@ -211,8 +253,12 @@ let factor_variance_is_the_assembled_variance tc =
   let omega = positive_definite tc in
   let k = Array.length omega in
   let n = dimension tc "assets" in
-  let loadings = matrix ~label:"loadings" tc ~elements:entries ~nrows:n ~ncols:k in
-  let specific = vector tc "specific" ~elements:(floats ~min_value:0. ~max_value:10. ()) n in
+  let loadings =
+    matrix ~label:"loadings" tc ~elements:entries ~nrows:n ~ncols:k
+  in
+  let specific =
+    vector tc "specific" ~elements:(floats ~min_value:0. ~max_value:10. ()) n
+  in
   let w = vector tc "w" ~elements:entries n in
   let assembled =
     Array.init n (fun i ->
@@ -220,14 +266,17 @@ let factor_variance_is_the_assembled_variance tc =
             let total = ref (if i = j then specific.(i) else 0.) in
             for a = 0 to k - 1 do
               for b = 0 to k - 1 do
-                total := !total +. (loadings.(i).(a) *. omega.(a).(b) *. loadings.(j).(b))
+                total :=
+                  !total
+                  +. (loadings.(i).(a) *. omega.(a).(b) *. loadings.(j).(b))
               done
             done;
             !total))
   in
   let value =
     Cvx.evaluate
-      (Risk.factor_variance ~loadings ~factor_cov:(Cvx.psd omega) ~specific (Cvx.vec w))
+      (Risk.factor_variance ~loadings ~factor_cov:(Cvx.psd omega) ~specific
+         (Cvx.vec w))
   in
   require tc ~msg:"factor variance" (near (quadratic assembled w) value.(0))
 
@@ -242,18 +291,27 @@ let test_factor_model () =
   let open Cvx in
   let loadings = [| [| 1. |]; [| 1. |]; [| 2. |] |] in
   let risk w =
-    Risk.factor_variance ~loadings ~factor_cov:(psd [| [| 1. |] |]) ~specific:[| 1.; 2.; 1. |] w
+    Risk.factor_variance ~loadings ~factor_cov:(psd [| [| 1. |] |])
+      ~specific:[| 1.; 2.; 1. |] w
   in
-  let assembled = psd [| [| 2.; 1.; 2. |]; [| 1.; 3.; 2. |]; [| 2.; 2.; 5. |] |] in
+  let assembled =
+    psd [| [| 2.; 1.; 2. |]; [| 1.; 3.; 2. |]; [| 2.; 2.; 5. |] |]
+  in
   let w = var 3 in
   let limits = [ Limit.budget w; Limit.long_only w ] in
   let problem = minimize (risk w) ~subject_to:limits in
-  let reference = solved osqp (minimize (Risk.variance assembled w) ~subject_to:limits) in
+  let reference =
+    solved osqp (minimize (Risk.variance assembled w) ~subject_to:limits)
+  in
   List.iter
     (fun (name, solver) ->
       let sol = solved solver problem in
-      close_arr (name ^ " weights") (Solution.value reference w) (Solution.value sol w);
-      close (name ^ " variance") (Solution.objective reference) (Solution.objective sol))
+      close_arr (name ^ " weights")
+        (Solution.value reference w)
+        (Solution.value sol w);
+      close (name ^ " variance")
+        (Solution.objective reference)
+        (Solution.objective sol))
     both;
   let program = Compiled.program (compile ~solver:osqp problem |> ok) in
   Alcotest.(check bool) "a QP" true (Cone_program.is_qp program);
@@ -271,21 +329,28 @@ let raises f =
 let test_factor_model_inputs () =
   let open Cvx in
   let w = var 2 in
-  let build ?(loadings = [| [| 1. |]; [| 2. |] |]) ?(specific = [| 1.; 1. |]) () =
+  let build ?(loadings = [| [| 1. |]; [| 2. |] |]) ?(specific = [| 1.; 1. |]) ()
+      =
     Risk.factor_variance ~loadings ~factor_cov:(psd [| [| 1. |] |]) ~specific w
   in
   Alcotest.(check bool) "valid" false (raises (fun () -> build ()));
-  Alcotest.(check bool) "a loading row per asset" true
+  Alcotest.(check bool)
+    "a loading row per asset" true
     (raises (fun () -> build ~loadings:[| [| 1. |] |] ()));
-  Alcotest.(check bool) "a loading per factor" true
+  Alcotest.(check bool)
+    "a loading per factor" true
     (raises (fun () -> build ~loadings:[| [| 1.; 1. |]; [| 2.; 2. |] |] ()));
-  Alcotest.(check bool) "a specific variance per asset" true
+  Alcotest.(check bool)
+    "a specific variance per asset" true
     (raises (fun () -> build ~specific:[| 1. |] ()));
-  Alcotest.(check bool) "negative specific variance" true
+  Alcotest.(check bool)
+    "negative specific variance" true
     (raises (fun () -> build ~specific:[| 1.; -1. |] ()));
-  Alcotest.(check bool) "specific variance not finite" true
+  Alcotest.(check bool)
+    "specific variance not finite" true
     (raises (fun () -> build ~specific:[| 1.; Float.nan |] ()));
-  Alcotest.(check bool) "infinite specific variance" true
+  Alcotest.(check bool)
+    "infinite specific variance" true
     (raises (fun () -> build ~specific:[| 1.; Float.infinity |] ()))
 
 (* A covariance that changes between solves, with no matrix parameter: the
@@ -298,14 +363,18 @@ let test_exposures () =
   let open Cvx in
   let loadings = [| [| 1.; 2. |]; [| 3.; 4. |] |] in
   let w = var 2 in
-  let problem = minimize (sum_squares (sub (exposures ~loadings w) (vec [| 5.; 8. |]))) in
+  let problem =
+    minimize (sum_squares (sub (exposures ~loadings w) (vec [| 5.; 8. |])))
+  in
   List.iter
     (fun (name, solver) ->
       let sol = solved solver problem in
       close_arr name [| 2.; 1. |] (Solution.value sol w);
-      close_arr (name ^ " exposures") [| 5.; 8. |] (Solution.value sol (exposures ~loadings w)))
+      close_arr (name ^ " exposures") [| 5.; 8. |]
+        (Solution.value sol (exposures ~loadings w)))
     both;
-  Alcotest.(check bool) "a row of loadings per asset" true
+  Alcotest.(check bool)
+    "a row of loadings per asset" true
     (match exposures ~loadings:[| [| 1. |] |] w with
     | _ -> false
     | exception Invalid_argument _ -> true)
@@ -314,7 +383,9 @@ let test_covariance_by_parameter () =
   let open Cvx in
   let w = var 2 in
   let rows = [ param "l0" 2; param "l1" 2 ] in
-  let variance = sum_squares (concat (List.map (fun l -> dot_param l w) rows)) in
+  let variance =
+    sum_squares (concat (List.map (fun l -> dot_param l w) rows))
+  in
   let problem = minimize variance ~subject_to:[ Limit.budget w ] in
   List.iter
     (fun (name, solver) ->
@@ -324,8 +395,7 @@ let test_covariance_by_parameter () =
         Solution.value sol w
       in
       (* Sigma = L L' with L = [2 0; 1/2 sqrt(7)/2]. *)
-      close_arr (name ^ ", first")
-        [| 0.25; 0.75 |]
+      close_arr (name ^ ", first") [| 0.25; 0.75 |]
         (weights [ [| 2.; 0.5 |]; [| 0.; Float.sqrt 1.75 |] ]);
       (* Sigma = diag (1, 2): weights (2, 1) / 3. *)
       close_arr (name ^ ", second")
@@ -348,13 +418,16 @@ let () =
         ] );
       ( "risk",
         [
-          case "variance is the quadratic form" (property variance_is_the_quadratic_form);
+          case "variance is the quadratic form"
+            (property variance_is_the_quadratic_form);
           case "factor variance is the assembled variance"
             (property factor_variance_is_the_assembled_variance);
           case "factor model" test_factor_model;
           case "factor model inputs" test_factor_model_inputs;
         ] );
       ( "limits",
-        [ case "decide the answer" test_limits; case "named in an infeasible problem" test_limit_names ]
-      );
+        [
+          case "decide the answer" test_limits;
+          case "named in an infeasible problem" test_limit_names;
+        ] );
     ]

@@ -21,8 +21,8 @@ module Csc : sig
       pattern depends only on the positions.
 
       @raise Invalid_argument
-        if a dimension is negative, a position is outside the matrix, or a
-        value is not finite. *)
+        if a dimension is negative, a position is outside the matrix, or a value
+        is not finite. *)
 
   val of_dense : ?eps:float -> float array array -> t
   (** Stores the entries whose absolute value exceeds [eps] (default [0.]), so

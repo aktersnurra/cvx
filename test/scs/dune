@@ -4,6 +4,7 @@
 
 ; The bindings are private to the library, so the layout test compiles its own
 ; copy of the same source file.
+
 (copy_files# ../../lib/scs/bindings.ml)
 
 ; MALLOC_PERTURB_ makes glibc overwrite freed memory, so the lifetime stress
@@ -11,6 +12,7 @@
 ; MALLOC_CHECK_ with glibc's debugging allocator preloaded aborts on a
 ; corrupted heap, so a buffer overflow in C fails the test that caused it.
 ; Where that library does not exist the loader warns and the test still runs.
+
 (test
  (name test_scs)
  (package cvx-scs)
@@ -29,6 +31,7 @@
      (run %{test}))))))
 
 ; Checks the struct definitions in bindings.ml against the installed header.
+
 (test
  (name test_layout)
  (package cvx-scs)

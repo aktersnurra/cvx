@@ -28,7 +28,9 @@ let scs =
 (* For the properties on random numbers, which compare to five digits or
    fewer. *)
 let loose =
-  Cvx_scs.solver ~settings:{ Cvx_scs.default_settings with eps_abs = 1e-7; eps_rel = 1e-7 } ()
+  Cvx_scs.solver
+    ~settings:{ Cvx_scs.default_settings with eps_abs = 1e-7; eps_rel = 1e-7 }
+    ()
 
 let both = [ ("OSQP", osqp); ("SCS", scs) ]
 let conic = [ ("SCS", scs) ]
@@ -45,7 +47,8 @@ let close_arr = Alcotest.(check (array (float 1e-4)))
 (* The least value of a measure of fixed numbers. *)
 let least solver (measure : Risk.constrained) =
   Cvx.Solution.objective
-    (solved solver (Cvx.minimize measure.value ~subject_to:[ measure.subject_to ]))
+    (solved solver
+       (Cvx.minimize measure.value ~subject_to:[ measure.subject_to ]))
 
 (* A path with running maximum (0.1, 0.1, 0.2, 0.2, 0.2), so falls of
    (0, 0.05, 0, 0.2, 0.1). *)
@@ -67,11 +70,15 @@ let test_by_hand () =
       close (name ^ " mean fall") 0.07 (least solver (Risk.average_drawdown p));
       close (name ^ " cdar") 0.15 (least solver (Risk.cdar ~level:0.6 p)))
     both;
-  close "one period, as an expression" 0. (least scs (Risk.max_drawdown (Cvx.vec [| -0.2 |])))
+  close "one period, as an expression" 0.
+    (least scs (Risk.max_drawdown (Cvx.vec [| -0.2 |])))
 
 let some tc label =
   let n = draw tc ~label:"length" (integers ~min_value:1 ~max_value:15 ()) in
-  draw tc ~label (lists (floats ~min_value:(-5.) ~max_value:5. ()) ~min_size:n ~max_size:n ())
+  draw tc ~label
+    (lists
+       (floats ~min_value:(-5.) ~max_value:5. ())
+       ~min_size:n ~max_size:n ())
   |> Array.of_list
 
 (* The least value of a measure of random numbers. Both solvers are
@@ -81,7 +88,8 @@ let some tc label =
 let least_of tc (measure : Risk.constrained) =
   match
     Result.bind
-      (Cvx.compile ~solver:loose (Cvx.minimize measure.value ~subject_to:[ measure.subject_to ]))
+      (Cvx.compile ~solver:loose
+         (Cvx.minimize measure.value ~subject_to:[ measure.subject_to ]))
       Cvx.solve
   with
   | Ok sol -> Cvx.Solution.objective sol
@@ -92,28 +100,43 @@ let least_of tc (measure : Risk.constrained) =
 
 let agrees tc msg expected actual =
   note tc (Printf.sprintf "%s: expected %.9g, got %.9g" msg expected actual);
-  require tc ~msg (Float.abs (actual -. expected) <= 1e-5 *. (1. +. Float.abs expected))
+  require tc ~msg
+    (Float.abs (actual -. expected) <= 1e-5 *. (1. +. Float.abs expected))
 
 let drawdown_expressions_agree_with_values tc =
   let path = some tc "path" in
-  let level = draw tc ~label:"level" (floats ~min_value:0.05 ~max_value:0.95 ()) in
+  let level =
+    draw tc ~label:"level" (floats ~min_value:0.05 ~max_value:0.95 ())
+  in
   let p = Cvx.vec path in
-  agrees tc "largest fall" (Risk.Value.max_drawdown path) (least_of tc (Risk.max_drawdown p));
-  agrees tc "mean fall" (Risk.Value.average_drawdown path) (least_of tc (Risk.average_drawdown p));
-  agrees tc "cdar" (Risk.Value.cdar ~level path) (least_of tc (Risk.cdar ~level p))
+  agrees tc "largest fall"
+    (Risk.Value.max_drawdown path)
+    (least_of tc (Risk.max_drawdown p));
+  agrees tc "mean fall"
+    (Risk.Value.average_drawdown path)
+    (least_of tc (Risk.average_drawdown p));
+  agrees tc "cdar"
+    (Risk.Value.cdar ~level path)
+    (least_of tc (Risk.cdar ~level p))
 
 let drawdowns_are_ordered tc =
   let path = some tc "path" in
-  let level = draw tc ~label:"level" (floats ~min_value:0.01 ~max_value:0.99 ()) in
+  let level =
+    draw tc ~label:"level" (floats ~min_value:0.01 ~max_value:0.99 ())
+  in
   let ( <=~ ) x y = x <= y +. 1e-9 in
   let open Risk.Value in
   require tc ~msg:"no fall is negative" (0. <=~ average_drawdown path);
   require tc ~msg:"mean <= cdar" (average_drawdown path <=~ cdar ~level path);
   require tc ~msg:"cdar <= largest" (cdar ~level path <=~ max_drawdown path);
   (* Raising the whole path changes nothing. *)
-  let shift = draw tc ~label:"shift" (floats ~min_value:(-5.) ~max_value:5. ()) in
+  let shift =
+    draw tc ~label:"shift" (floats ~min_value:(-5.) ~max_value:5. ())
+  in
   require tc ~msg:"a shifted path has the same falls"
-    (Float.abs (max_drawdown (Array.map (fun c -> c +. shift) path) -. max_drawdown path) <= 1e-9)
+    (Float.abs
+       (max_drawdown (Array.map (fun c -> c +. shift) path) -. max_drawdown path)
+    <= 1e-9)
 
 (* Equal losses have no tail to speak of. For two losses of 0 and 1 at
    level 1/2 the function of t is t log ((1 + e^(1/t)) / 2) + t log 2
@@ -125,7 +148,8 @@ let test_evar_by_hand () =
   exact "one loss" (-0.2) (Risk.Value.evar ~level:0.5 [| -0.2 |]);
   (* At a level near zero nearly every scenario counts, and what is left is
      close to the mean, 0.5. *)
-  Alcotest.(check bool) "a low level is near the mean" true
+  Alcotest.(check bool)
+    "a low level is near the mean" true
     (Float.abs (Risk.Value.evar ~level:1e-6 [| 0.; 1. |] -. 0.5) < 0.01);
   close "equal losses, as an expression" 0.3
     (least scs (Risk.evar ~level:0.9 (Cvx.vec [| 0.3; 0.3; 0.3 |])))
@@ -134,24 +158,33 @@ let evar_expression_agrees_with_value tc =
   let n = draw tc ~label:"scenarios" (integers ~min_value:2 ~max_value:8 ()) in
   let losses =
     draw tc ~label:"losses"
-      (lists (floats ~min_value:(-2.) ~max_value:2. ()) ~min_size:n ~max_size:n ())
+      (lists
+         (floats ~min_value:(-2.) ~max_value:2. ())
+         ~min_size:n ~max_size:n ())
     |> Array.of_list
   in
-  let level = draw tc ~label:"level" (floats ~min_value:0.1 ~max_value:0.9 ()) in
+  let level =
+    draw tc ~label:"level" (floats ~min_value:0.1 ~max_value:0.9 ())
+  in
   (* When the worst loss has probability 1 - level or more, the infimum is
      that loss, approached as the scale goes to zero and never reached: the
      cone form then has no minimizer for a solver to find. *)
   let worst = Risk.Value.worst_case losses in
-  let at_worst = Array.fold_left (fun k l -> if l = worst then k + 1 else k) 0 losses in
+  let at_worst =
+    Array.fold_left (fun k l -> if l = worst then k + 1 else k) 0 losses
+  in
   assume tc (float_of_int at_worst /. float_of_int n < 0.8 *. (1. -. level));
   let expected = Risk.Value.evar ~level losses in
   let actual = least_of tc (Risk.evar ~level (Cvx.vec losses)) in
   note tc (Printf.sprintf "expected %.9g, got %.9g" expected actual);
-  require tc ~msg:"evar" (Float.abs (actual -. expected) <= 1e-3 *. (1. +. Float.abs expected))
+  require tc ~msg:"evar"
+    (Float.abs (actual -. expected) <= 1e-3 *. (1. +. Float.abs expected))
 
 let evar_is_between_cvar_and_the_worst_case tc =
   let losses = some tc "losses" in
-  let level = draw tc ~label:"level" (floats ~min_value:0.01 ~max_value:0.99 ()) in
+  let level =
+    draw tc ~label:"level" (floats ~min_value:0.01 ~max_value:0.99 ())
+  in
   let ( <=~ ) x y = x <= y +. 1e-7 in
   let evar = Risk.Value.evar ~level losses in
   require tc ~msg:"cvar <= evar" (Risk.Value.cvar ~level losses <=~ evar);
@@ -180,8 +213,7 @@ let test_drawdown_limits () =
     let path = Return.cumulative returns w in
     let (fall : Risk.constrained) = measure path in
     let problem =
-      maximize
-        (index path 2)
+      maximize (index path 2)
         ~subject_to:
           [
             Limit.budget w;
@@ -192,7 +224,9 @@ let test_drawdown_limits () =
     in
     List.iter
       (fun (solver_name, solver) ->
-        close_arr (solver_name ^ ", " ^ name) [| a; 1. -. a |]
+        close_arr
+          (solver_name ^ ", " ^ name)
+          [| a; 1. -. a |]
           (Solution.value (solved solver problem) w))
       solvers
   in
@@ -209,7 +243,8 @@ let test_drawdown_named () =
   let fall = Risk.max_drawdown (Return.cumulative returns w) in
   match
     compile ~solver:scs
-      (minimize (Risk.variance (psd [| [| 1.; 0. |]; [| 0.; 1. |] |]) w)
+      (minimize
+         (Risk.variance (psd [| [| 1.; 0. |]; [| 0.; 1. |] |]) w)
          ~subject_to:
            [
              Constraint.named "all in" (eq w (vec [| 1.; 0. |]));
@@ -221,8 +256,9 @@ let test_drawdown_named () =
   | Error (Infeasible names) ->
       List.iter
         (fun name ->
-          Alcotest.(check bool) (name ^ " in " ^ String.concat "; " names) true
-            (List.mem name names))
+          Alcotest.(check bool)
+            (name ^ " in " ^ String.concat "; " names)
+            true (List.mem name names))
         [ "all in"; "drawdown"; "risk" ]
   | _ -> Alcotest.fail "expected Infeasible"
 
@@ -232,10 +268,14 @@ let test_drawdown_named () =
 let test_least_evar () =
   let open Cvx in
   let w = var 2 in
-  let losses = neg (Return.scenarios [| [| 0.1; -0.1 |]; [| -0.1; 0.1 |] |] w) in
+  let losses =
+    neg (Return.scenarios [| [| 0.1; -0.1 |]; [| -0.1; 0.1 |] |] w)
+  in
   let risk = Risk.evar ~level:0.9 losses in
   let sol =
-    solved scs (minimize risk.value ~subject_to:[ Limit.budget w; Limit.long_only w; risk.subject_to ])
+    solved scs
+      (minimize risk.value
+         ~subject_to:[ Limit.budget w; Limit.long_only w; risk.subject_to ])
   in
   close_arr "weights" [| 0.5; 0.5 |] (Solution.value sol w);
   close "evar" 0. (Solution.objective sol)
@@ -246,7 +286,10 @@ let test_drawdown_vector () =
   let d = Risk.drawdowns (Cvx.vec [| 1.; 3.; 2.; 0.; 4. |]) in
   List.iter
     (fun (name, solver) ->
-      let sol = solved solver (Cvx.minimize (Cvx.sum d.value) ~subject_to:[ d.subject_to ]) in
+      let sol =
+        solved solver
+          (Cvx.minimize (Cvx.sum d.value) ~subject_to:[ d.subject_to ])
+      in
       close_arr name [| 0.; 0.; 1.; 3.; 0. |] (Cvx.Solution.value sol d.value))
     both
 
@@ -257,7 +300,8 @@ let test_drawdown_limit_by_period () =
   let open Cvx in
   let w = var 2 in
   let d =
-    Risk.drawdowns (Return.cumulative [| [| 0.1; 0. |]; [| -0.3; 0. |]; [| 0.1; 0. |] |] w)
+    Risk.drawdowns
+      (Return.cumulative [| [| 0.1; 0. |]; [| -0.3; 0. |]; [| 0.1; 0. |] |] w)
   in
   List.iter
     (fun (name, solver) ->
@@ -275,7 +319,8 @@ let test_drawdown_limit_by_period () =
       close_arr name [| 1. /. 3.; 2. /. 3. |] (Solution.value sol w))
     both
 
-let raises f = match f () with _ -> false | exception Invalid_argument _ -> true
+let raises f =
+  match f () with _ -> false | exception Invalid_argument _ -> true
 
 let test_inputs () =
   let p = Cvx.vec path in
@@ -290,13 +335,16 @@ let test_inputs () =
 
 let () =
   let case name f = Alcotest.test_case name `Quick f in
-  let few f () = run_hegel_test ~settings:(Hegel.Settings.create ~test_cases:30 ()) f in
+  let few f () =
+    run_hegel_test ~settings:(Hegel.Settings.create ~test_cases:30 ()) f
+  in
   Alcotest.run "Paths and tails"
     [
       ( "drawdown",
         [
           case "by hand" test_by_hand;
-          case "expressions agree with values" (few drawdown_expressions_agree_with_values);
+          case "expressions agree with values"
+            (few drawdown_expressions_agree_with_values);
           case "ordered" (property drawdowns_are_ordered);
           case "limits decide the answer" test_drawdown_limits;
           case "the falls themselves" test_drawdown_vector;
@@ -306,8 +354,10 @@ let () =
       ( "evar",
         [
           case "by hand" test_evar_by_hand;
-          case "expression agrees with value" (few evar_expression_agrees_with_value);
-          case "between cvar and the worst case" (property evar_is_between_cvar_and_the_worst_case);
+          case "expression agrees with value"
+            (few evar_expression_agrees_with_value);
+          case "between cvar and the worst case"
+            (property evar_is_between_cvar_and_the_worst_case);
           case "least evar" test_least_evar;
         ] );
       ("inputs", [ case "rejected" test_inputs ]);

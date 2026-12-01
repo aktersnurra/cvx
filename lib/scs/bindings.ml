@@ -4,7 +4,9 @@ open Ctypes
    widths. Linked into one process the ordinary way, one library's calls bind
    to the other's copy and crash. Opening the library with RTLD_LOCAL keeps its
    symbols out of the global scope, so each library binds to its own copy. *)
-let lib = Dl.dlopen ~filename:"libscsdir.so" ~flags:[ Dl.RTLD_NOW; Dl.RTLD_LOCAL ]
+let lib =
+  Dl.dlopen ~filename:"libscsdir.so" ~flags:[ Dl.RTLD_NOW; Dl.RTLD_LOCAL ]
+
 let foreign name typ = Foreign.foreign ~from:lib name typ
 
 let to_carray ~t ~f arr =
@@ -18,7 +20,8 @@ let scs_float = double
 
 type scs_work
 
-let scs_work : scs_work structure typ = typedef (structure "SCS_WORK") "SCS_WORK"
+let scs_work : scs_work structure typ =
+  typedef (structure "SCS_WORK") "SCS_WORK"
 
 type scs_matrix
 
@@ -140,8 +143,6 @@ module Info = struct
   let lin_sys_time = field scs_info "lin_sys_time" scs_float
   let cone_time = field scs_info "cone_time" scs_float
   let accel_time = field scs_info "accel_time" scs_float
-
-
 end
 
 let () = seal scs_info

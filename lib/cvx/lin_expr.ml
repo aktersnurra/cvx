@@ -89,7 +89,9 @@ let dot_param (p : t) (x : t) : row =
         (fun (pr, pc) -> List.map (fun (j, c) -> (j, pr, pc *. c)) x.vars)
         p.pconst
     in
-    let const_by_param = List.map (fun (pr, pc) -> (pr, pc *. x.const)) p.pconst in
+    let const_by_param =
+      List.map (fun (pr, pc) -> (pr, pc *. x.const)) p.pconst
+    in
     add_row acc
       {
         scaled with
