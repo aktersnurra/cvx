@@ -128,6 +128,14 @@ What it has:
   and Wolf, a statistical factor model, and Black and Litterman's expected
   returns from a market portfolio and views. The plain estimators, as a
   starting point.
+- **Estimates for heavy tails:** daily returns have outliers, and one
+  outlier can ruin a sample covariance. `Estimate.student_t` gives a mean
+  and a covariance that an outlier moves little. `Estimate.tyler` gives the
+  shape of the covariance for any tails. `Estimate.spatial_median` is a
+  robust mean.
+- **Factor models by regression:** `Estimate.macroeconomic_factor_model`
+  uses factors that you observe. `Estimate.fundamental_factor_model` uses
+  loadings that you supply, such as industries.
 - **Backtest:** runs a policy over a history of returns and reports what it
   held, traded, paid and earned. The policy is given only the periods
   before the one it decides for.

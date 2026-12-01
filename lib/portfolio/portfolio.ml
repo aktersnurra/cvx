@@ -869,9 +869,6 @@ module Estimate = struct
     m
   ;;
 
-  (* The covariance as the rows sqrt weight_t * (r_t - mean): positive
-     semidefinite by construction. With more periods than assets the product
-     is formed, so that the factor has no more rows than there are assets. *)
   (* The sum over the rows of row' row. Row by row and one triangle only: an
      entry at a time, each summed over all the rows, is several times slower,
      and it is the estimators' whole cost. *)
@@ -895,6 +892,9 @@ module Estimate = struct
     total
   ;;
 
+  (* The covariance as the rows sqrt weight_t * (r_t - mean): positive
+     semidefinite by construction. With more periods than assets the product
+     is formed, so that the factor has no more rows than there are assets. *)
   let weighted_covariance weights mean r assets =
     let rows =
       Array.mapi
@@ -1212,6 +1212,363 @@ module Estimate = struct
          if not (Float.is_finite x)
          then invalid "Estimate.%s: entry %d of %s is %g" name i what x)
       v
+  ;;
+
+  (* The lower triangle L with m = L L', or None where m is not positive
+     definite to twelve digits. *)
+  let cholesky (m : float array array) =
+    let n = Array.length m in
+    let lower = Array.make_matrix n n 0.0 in
+    let largest = ref 0.0 in
+    Array.iteri (fun a row -> largest := Float.max !largest row.(a)) m;
+    let sound = ref true in
+    for a = 0 to n - 1 do
+      for b = 0 to a do
+        if !sound
+        then (
+          let acc = ref m.(a).(b) in
+          for c = 0 to b - 1 do
+            acc := !acc -. (lower.(a).(c) *. lower.(b).(c))
+          done;
+          if a < b || a > b
+          then lower.(a).(b) <- !acc /. lower.(b).(b)
+          else if !acc > 1e-12 *. !largest
+          then lower.(a).(a) <- Float.sqrt !acc
+          else sound := false)
+      done
+    done;
+    if !sound then Some lower else None
+  ;;
+
+  (* L y = b *)
+  let forward (lower : float array array) (b : float array) =
+    let n = Array.length b in
+    let y = Array.make n 0.0 in
+    for a = 0 to n - 1 do
+      let acc = ref b.(a) in
+      for c = 0 to a - 1 do
+        acc := !acc -. (lower.(a).(c) *. y.(c))
+      done;
+      y.(a) <- !acc /. lower.(a).(a)
+    done;
+    y
+  ;;
+
+  (* L L' x = b *)
+  let solve lower b =
+    let n = Array.length b in
+    let x = forward lower b in
+    for a = n - 1 downto 0 do
+      for c = a + 1 to n - 1 do
+        x.(a) <- x.(a) -. (lower.(c).(a) *. x.(c))
+      done;
+      x.(a) <- x.(a) /. lower.(a).(a)
+    done;
+    x
+  ;;
+
+  (* x' m^-1 x, with m = L L' *)
+  let distance lower x =
+    let y = forward lower x in
+    inner y y
+  ;;
+
+  let largest_change (a : float array array) (b : float array array) =
+    let most = ref 0.0 in
+    Array.iteri
+      (fun i row ->
+         Array.iteri (fun j v -> most := Float.max !most (Float.abs (v -. b.(i).(j)))) row)
+      a;
+    !most
+  ;;
+
+  let largest_diagonal (m : float array array) =
+    let most = ref 0.0 in
+    Array.iteri (fun i row -> most := Float.max !most row.(i)) m;
+    !most
+  ;;
+
+  (* Each of the iterations below settles at a linear rate; one that has
+     not after this many steps is not going to. *)
+  let steps = 10_000
+
+  let unsettled name =
+    failwith (Printf.sprintf "Estimate.%s: no fixed point in %d iterations" name steps)
+  ;;
+
+  (* The point with the least total distance to the observations, by
+     Weiszfeld's iteration: the mean of the observations, each weighted by
+     one over its distance from the last point. *)
+  let spatial_median r =
+    let name = "spatial_median" in
+    let periods, assets = checked name ~least:1 r in
+    let length (x : float array) (m : float array) =
+      let acc = ref 0.0 in
+      Array.iteri (fun i v -> acc := !acc +. ((v -. m.(i)) *. (v -. m.(i)))) x;
+      Float.sqrt !acc
+    in
+    let start =
+      weighted_mean (Array.make periods (1.0 /. float_of_int periods)) r assets
+    in
+    let spread =
+      Array.fold_left (fun acc row -> Float.max acc (length row start)) 0.0 r
+    in
+    if spread = 0.0
+    then start
+    else (
+      (* An observation at the point itself would weigh without bound. *)
+      let nearest = 1e-12 *. spread in
+      let rec go m count =
+        if count > steps then unsettled name;
+        let weights = Array.map (fun row -> 1.0 /. Float.max nearest (length row m)) r in
+        let total = Array.fold_left ( +. ) 0.0 weights in
+        let next = weighted_mean (Array.map (fun w -> w /. total) weights) r assets in
+        if length next m <= 1e-14 *. spread then next else go next (count + 1)
+      in
+      go start 0)
+  ;;
+
+  let centered (r : float array array) (center : float array) =
+    Array.map (Array.mapi (fun i v -> v -. center.(i))) r
+  ;;
+
+  let scaled_products weights rows assets =
+    products
+      (Array.mapi
+         (fun t row -> Array.map (fun v -> Float.sqrt weights.(t) *. v) row)
+         rows)
+      assets
+  ;;
+
+  let student_t ?(nu = 4.0) r =
+    let name = "student_t" in
+    let periods, assets = checked name ~least:2 r in
+    if not (Float.is_finite nu && nu > 2.0)
+    then invalid "Estimate.%s: %g degrees of freedom, more than 2 are needed" name nu;
+    if periods < assets + 2
+    then
+      invalid
+        "Estimate.%s: %d periods for %d assets, at least %d are needed"
+        name
+        periods
+        assets
+        (assets + 2);
+    let t = float_of_int periods
+    and n = float_of_int assets in
+    let factor name scatter =
+      match cholesky scatter with
+      | Some lower -> lower
+      | None -> invalid "Estimate.%s: some returns are combinations of the others" name
+    in
+    let weights lower x =
+      Array.map (fun row -> (nu +. n) /. (nu +. distance lower row)) x
+    in
+    let start = weighted_mean (Array.make periods (1.0 /. t)) r assets in
+    let scatter0 =
+      Array.map (Array.map (fun v -> v /. t)) (products (centered r start) assets)
+    in
+    (* Palomar (3.8): the mean with the weights of the last mean and scatter,
+       then the scatter with the weights of the new mean and the last
+       scatter. *)
+    let rec go mean scatter count =
+      if count > steps then unsettled name;
+      let lower = factor name scatter in
+      let w = weights lower (centered r mean) in
+      let total = Array.fold_left ( +. ) 0.0 w in
+      let mean' = weighted_mean (Array.map (fun v -> v /. total) w) r assets in
+      let x = centered r mean' in
+      let w = Array.map (fun v -> v /. t) (weights lower x) in
+      let scatter' = scaled_products w x assets in
+      let size = largest_diagonal scatter' in
+      let moved = ref 0.0 in
+      Array.iteri (fun i v -> moved := Float.max !moved (Float.abs (v -. mean.(i)))) mean';
+      if
+        largest_change scatter' scatter <= 1e-13 *. size
+        && !moved <= 1e-13 *. Float.sqrt size
+      then mean', scatter'
+      else go mean' scatter' (count + 1)
+    in
+    let mean, scatter = go start scatter0 0 in
+    let to_covariance = nu /. (nu -. 2.0) in
+    mean, Psd.of_matrix (Array.map (Array.map (fun v -> v *. to_covariance)) scatter)
+  ;;
+
+  let tyler ?center ?variances r =
+    let name = "tyler" in
+    let _, assets = checked name ~least:1 r in
+    let center =
+      match center with
+      | Some c ->
+        vector name "the center" assets c;
+        c
+      | None -> spatial_median r
+    in
+    Option.iter
+      (fun v ->
+         vector name "the variances" assets v;
+         Array.iteri
+           (fun i x ->
+              if not (x > 0.0) then invalid "Estimate.%s: variance %d is %g" name i x)
+           v)
+      variances;
+    (* An observation at the center has no direction. *)
+    let x =
+      Array.of_list
+        (List.filter
+           (Array.exists (fun v -> v <> 0.0))
+           (Array.to_list (centered r center)))
+    in
+    let periods = Array.length x in
+    if periods <= assets
+    then
+      invalid
+        "Estimate.%s: %d periods away from the center for %d assets, more than %d \
+         are          needed"
+        name
+        periods
+        assets
+        assets;
+    let n = float_of_int assets in
+    let rec go shape count =
+      if count > steps then unsettled name;
+      let lower =
+        match cholesky shape with
+        | Some lower -> lower
+        | None -> invalid "Estimate.%s: some returns are combinations of the others" name
+      in
+      let w = Array.map (fun row -> 1.0 /. distance lower row) x in
+      let next = scaled_products w x assets in
+      let trace = ref 0.0 in
+      Array.iteri (fun i row -> trace := !trace +. row.(i)) next;
+      let next = Array.map (Array.map (fun v -> v *. n /. !trace)) next in
+      if largest_change next shape <= 1e-12 then next else go next (count + 1)
+    in
+    let shape =
+      go
+        (Array.init assets (fun i ->
+           Array.init assets (fun j -> if i = j then 1.0 else 0.0)))
+        0
+    in
+    let scale =
+      match variances with
+      | None -> 1.0
+      | Some v ->
+        Array.fold_left ( +. ) 0.0 (Array.mapi (fun i x -> x /. shape.(i).(i)) v) /. n
+    in
+    Psd.of_matrix (Array.map (Array.map (fun v -> v *. scale)) shape)
+  ;;
+
+  (* [rows] rows of [columns] finite numbers. *)
+  let table name what ~rows ~columns (m : float array array) =
+    if Array.length m <> rows
+    then
+      invalid
+        "Estimate.%s: %s have %d rows, %d are needed"
+        name
+        what
+        (Array.length m)
+        rows;
+    Array.iteri
+      (fun a row ->
+         if Array.length row <> columns || columns = 0
+         then
+           invalid
+             "Estimate.%s: row %d of %s has %d entries, row 0 has %d"
+             name
+             a
+             what
+             (Array.length row)
+             columns;
+         Array.iteri
+           (fun b v ->
+              if not (Float.is_finite v)
+              then invalid "Estimate.%s: entry %d of row %d of %s is %g" name b a what v)
+           row)
+      m
+  ;;
+
+  let column (m : float array array) k = Array.map (fun row -> row.(k)) m
+
+  (* The variance of each column about its mean. *)
+  let column_variances (m : float array array) columns =
+    let rows = float_of_int (Array.length m) in
+    Array.init columns (fun k ->
+      let c = column m k in
+      let mean = Array.fold_left ( +. ) 0.0 c /. rows in
+      Array.fold_left (fun acc v -> acc +. ((v -. mean) *. (v -. mean))) 0.0 c
+      /. (rows -. 1.0))
+  ;;
+
+  let macroeconomic_factor_model ~factors r =
+    let name = "macroeconomic_factor_model" in
+    let periods, assets = checked name ~least:2 r in
+    let count = if Array.length factors = 0 then 0 else Array.length factors.(0) in
+    table name "the factors" ~rows:periods ~columns:count factors;
+    if periods < count + 2
+    then
+      invalid
+        "Estimate.%s: %d periods for %d factors, at least %d are needed"
+        name
+        periods
+        count
+        (count + 2);
+    let even = Array.make periods (1.0 /. float_of_int periods) in
+    let f = centered factors (weighted_mean even factors count)
+    and x = centered r (weighted_mean even r assets) in
+    let gram = products f count in
+    let lower =
+      match cholesky gram with
+      | Some lower -> lower
+      | None -> invalid "Estimate.%s: a factor is a combination of the others" name
+    in
+    let loadings =
+      Array.init assets (fun i ->
+        let xi = column x i in
+        solve lower (Array.init count (fun k -> inner (column f k) xi)))
+    in
+    let residuals =
+      Array.mapi
+        (fun t row -> Array.mapi (fun i v -> v -. inner loadings.(i) f.(t)) row)
+        x
+    in
+    let scale = 1.0 /. float_of_int (periods - 1) in
+    { loadings
+    ; factor_cov = Psd.of_matrix (Array.map (Array.map (fun v -> v *. scale)) gram)
+    ; specific = column_variances residuals assets
+    }
+  ;;
+
+  let fundamental_factor_model ~loadings r =
+    let name = "fundamental_factor_model" in
+    let periods, assets = checked name ~least:2 r in
+    let count = if Array.length loadings = 0 then 0 else Array.length loadings.(0) in
+    table name "the loadings" ~rows:assets ~columns:count loadings;
+    let lower =
+      match cholesky (products loadings count) with
+      | Some lower -> lower
+      | None -> invalid "Estimate.%s: a loading is a combination of the others" name
+    in
+    (* Each period's factors: the least-squares fit of its returns to the
+       loadings. *)
+    let factors =
+      Array.map
+        (fun row ->
+           solve lower (Array.init count (fun k -> inner (column loadings k) row)))
+        r
+    in
+    let residuals =
+      Array.mapi
+        (fun t row -> Array.mapi (fun i v -> v -. inner loadings.(i) factors.(t)) row)
+        r
+    in
+    let even = Array.make periods (1.0 /. float_of_int periods) in
+    let f = centered factors (weighted_mean even factors count) in
+    let scale = 1.0 /. float_of_int (periods - 1) in
+    { loadings = Array.map Array.copy loadings
+    ; factor_cov =
+        Psd.of_matrix (Array.map (Array.map (fun v -> v *. scale)) (products f count))
+    ; specific = column_variances residuals assets
+    }
   ;;
 
   let implied_returns ~risk_aversion ~market sigma =

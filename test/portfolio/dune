@@ -11,6 +11,7 @@
   test_robust
   test_defaults
   test_estimate
+  test_heavy_tails
   test_backtest)
  (package cvx-allocation)
  (modules
@@ -23,6 +24,7 @@
   test_robust
   test_defaults
   test_estimate
+  test_heavy_tails
   test_backtest)
  (libraries
   cvx

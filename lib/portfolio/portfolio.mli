@@ -624,6 +624,75 @@ module Estimate : sig
         if [factors] is less than 1 or more than the number of assets. *)
   val factor_model : factors:int -> Psd.t -> factor_model
 
+  (** The factor model of returns explained by factors you observe, such as
+      the return of the market (Palomar 3.6.2, the macroeconomic model).
+      [factors] has one row per period and one column per factor. The loadings
+      are the least-squares fit of each asset's returns to the factors and a
+      constant. [factor_cov] is the sample covariance of the factors, and
+      [specific] the sample variance of what the fit leaves.
+
+      @raise Invalid_argument
+        if the periods of [factors] and of the returns differ, there are fewer
+        than two periods more than factors, an entry is not finite, or a factor
+        is a combination of the others. *)
+  val macroeconomic_factor_model
+    :  factors:float array array
+    -> float array array
+    -> factor_model
+
+  (** The factor model of returns with loadings you supply, such as each
+      asset's industry or style (Palomar 3.6.2, the fundamental model in
+      Barra's form). [loadings] has one row per asset and one column per
+      factor. Each period's factors are the least-squares fit of that
+      period's returns to the loadings, with no constant: give a column of
+      ones for one. [factor_cov] is the sample covariance of those factors,
+      and [specific] the sample variance of what the fit leaves.
+
+      @raise Invalid_argument
+        if [loadings] does not have a row per asset, an entry is not finite, or
+        a loading is a combination of the others. *)
+  val fundamental_factor_model
+    :  loadings:float array array
+    -> float array array
+    -> factor_model
+
+  (** The point with the least total distance to the periods' returns
+      (Palomar 3.3.3): a mean that an outlier moves little. With one asset it
+      is the median. *)
+  val spatial_median : float array array -> float array
+
+  (** The mean and the covariance of returns with heavy tails: the maximum
+      likelihood estimate under a Student t distribution with [nu] degrees of
+      freedom, 4 unless given (Palomar 3.5.2, algorithm 3.1). Each period
+      counts for less the further it is from the mean, so an outlier moves the
+      estimate little. A large [nu] gives the sample estimates.
+
+      The covariance is [nu / (nu − 2)] times the scatter matrix of the
+      distribution.
+
+      @raise Invalid_argument
+        if [nu] is not more than 2, there are fewer than two periods more than
+        assets, or some returns are combinations of the others.
+      @raise Failure if the iteration does not settle. *)
+  val student_t : ?nu:float -> float array array -> float array * Psd.t
+
+  (** Tyler's estimate of the shape of the covariance (Palomar 3.5.3): only
+      the direction of each period's returns from [center] counts, not the
+      distance, so it holds for any tails. [center] is the {!spatial_median}
+      unless given. A period at the center is left out.
+
+      The estimate has no scale of its own. Its trace is the number of
+      assets, unless you give [variances], one per asset, from an estimate you
+      trust: then it is scaled by the mean of [variance / diagonal], Palomar's
+      rule.
+
+      @raise Invalid_argument
+        if a length disagrees, a variance is not positive, there are not more
+        periods away from the center than assets, or some returns are
+        combinations of the others.
+      @raise Failure if the iteration does not settle. *)
+  val tyler : ?center:float array -> ?variances:float array -> float array array -> Psd.t
+
   (** [risk_aversion · Σ · market]: the expected returns under which the market
       portfolio is the best one for an investor who maximizes
       [μᵀw − (risk_aversion / 2) wᵀΣw]. They are returns over the rate cash

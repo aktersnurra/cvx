@@ -42,6 +42,12 @@
 - `cvx-clarabel`: the Clarabel interior-point solver, for every cone. With
   its default settings it agrees with the CVXPY answers to ten digits or
   more on the real-data problems.
+- `Estimate.student_t`, `Estimate.tyler` and `Estimate.spatial_median`:
+  estimators for heavy-tailed returns (Palomar 3.3.3 and 3.5), checked
+  against numpy and against their fixed-point equations.
+- `Estimate.macroeconomic_factor_model` and
+  `Estimate.fundamental_factor_model`: factor models by regression (Palomar
+  3.6.2), checked against numpy.
 - CI: a GitHub Actions workflow builds the solver libraries, checks the
   format, runs the tests and checks the Lean model.
 - `scripts/install-solvers.sh` builds and installs SCS 3.3.2, OSQP 1.0.0
