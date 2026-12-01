@@ -436,7 +436,13 @@ let test_parameters () =
     (raises_invalid_argument (fun () -> bind x [| 1.; 2. |]));
   Alcotest.(check bool)
     "bind the wrong length" true
-    (raises_invalid_argument (fun () -> bind p [| 1. |]))
+    (raises_invalid_argument (fun () -> bind p [| 1. |]));
+  Alcotest.(check bool)
+    "bind a value that is not a number" true
+    (raises_invalid_argument (fun () -> bind p [| 1.; Float.nan |]));
+  Alcotest.(check bool)
+    "bind an infinite value" true
+    (raises_invalid_argument (fun () -> bind p [| Float.infinity; 1. |]))
 
 (* Solving and evaluating must not disagree about a parameter's value. *)
 let test_parameter_bound_twice () =
@@ -444,8 +450,10 @@ let test_parameter_bound_twice () =
   let x = var 1 and p = param "p" 1 in
   let compiled = compile ~solver:fake (minimize (sum_squares (x - p))) in
   match solve compiled ~params:[ bind p [| 1. |]; bind p [| 2. |] ] with
-  | Error (Invalid_parameter _) -> ()
-  | _ -> Alcotest.fail "expected Invalid_parameter"
+  | exception Invalid_argument msg ->
+      Alcotest.(check string)
+        "message" "Cvx.solve: parameter p is bound more than once" msg
+  | _ -> Alcotest.fail "expected a second binding to be refused"
 
 let test_warm_start_from_another_problem () =
   let x = var 1 in
@@ -456,8 +464,10 @@ let test_warm_start_from_another_problem () =
     "same problem" true
     (Result.is_ok (solve ~warm_start:sol first));
   match solve ~warm_start:sol second with
-  | Error (Invalid_warm_start _) -> ()
-  | _ -> Alcotest.fail "expected Invalid_warm_start"
+  | exception Invalid_argument msg ->
+      Alcotest.(check string)
+        "message" "Cvx.solve: the warm start is from a different problem" msg
+  | _ -> Alcotest.fail "expected the warm start to be refused"
 
 (* The cone forms accept these points with value zero. *)
 let test_values_at_the_edge () =

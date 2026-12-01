@@ -204,11 +204,13 @@ let test_missing_parameter () =
   in
   let compiled = compile ~solver:osqp problem in
   (match solve compiled with
-  | Error (Missing_parameter "x0") -> ()
-  | _ -> Alcotest.fail "expected Missing_parameter");
-  match solve ~params:[ bind x0 [| Float.nan; 0.0 |] ] compiled with
-  | Error (Invalid_parameter _) -> ()
-  | _ -> Alcotest.fail "expected Invalid_parameter"
+  | exception Invalid_argument msg ->
+      Alcotest.(check string)
+        "message" "Cvx.solve: parameter x0 has no value" msg
+  | _ -> Alcotest.fail "expected a missing parameter to be refused");
+  match bind x0 [| Float.nan; 0.0 |] with
+  | exception Invalid_argument _ -> ()
+  | _ -> Alcotest.fail "expected a value that is not a number to be refused"
 
 (* A parameter in the linear term of the objective lands in q. *)
 let test_parameter_in_objective () =
@@ -351,6 +353,19 @@ let test_power () =
   close "stationary point"
     (Float.pow 2.0 (2.0 /. 3.0))
     (Solution.value sol x).(0)
+
+(* A power of a convex argument: (|x| - 1)^2 where |x| is above 1. *)
+let test_power_pos_of_convex () =
+  let open Cvx in
+  let open Syntax in
+  let x = var 1 in
+  let excess = abs x - const 1. in
+  close "on x >= 3" 4.
+    (scalar_optimum (minimize (power_pos excess 2.) ~subject_to:[ x >=. 3. ]));
+  close "on x <= -4" 27.
+    (scalar_optimum (minimize (power_pos excess 3.) ~subject_to:[ x <=. -4. ]));
+  close "zero inside" 0.
+    (scalar_optimum (minimize (power_pos excess 2.) ~subject_to:[ x >=. 0.5 ]))
 
 let test_inv_power () =
   let open Cvx in
@@ -707,6 +722,7 @@ let () =
           case "exp, log, entr" test_exponential;
           case "power" test_power;
           case "inverse power" test_inv_power;
+          case "power of a convex argument" test_power_pos_of_convex;
           case "sqrt, geo_mean" test_sqrt_and_geo_mean;
           case "quad_over_lin" test_quad_over_lin;
           case "utility maximization" test_utility;

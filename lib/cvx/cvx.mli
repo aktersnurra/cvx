@@ -295,9 +295,6 @@ val log_det : Sym.t -> (no, yes) t
 (** {1 Solving} *)
 
 type error =
-  | Missing_parameter of string
-  | Invalid_parameter of string
-  | Invalid_warm_start of string
   | Infeasible of string list
       (** The constraints the solver's certificate of infeasibility uses, by
           name, or as written for one without a name, preceded by
@@ -320,8 +317,8 @@ val bind : (_, _) t -> float array -> Param.binding
     written [p := values] with {!Syntax} open.
 
     @raise Invalid_argument
-      if [p] was not made by {!param} or the number of values is not its
-      dimension. *)
+      if [p] was not made by {!param}, the number of values is not its
+      dimension, or a value is not finite. *)
 
 (** Operators. Opening this shadows integer arithmetic, comparison, and
     assignment to references. *)
@@ -409,4 +406,11 @@ val solve :
   ?params:Param.binding list ->
   Compiled.t ->
   (Solution.t, error) result
-(** Solves with the given parameter values, reusing the solver workspace. *)
+(** Solves with the given parameter values, reusing the solver workspace.
+
+    The result is for what depends on the numbers: a problem that is infeasible
+    or unbounded, or a solver that gives up. A mistake in the call raises.
+
+    @raise Invalid_argument
+      if a parameter of the problem has no value or is bound more than once, or
+      [warm_start] is not a solution of this compiled problem. *)

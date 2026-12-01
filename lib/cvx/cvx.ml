@@ -320,18 +320,12 @@ let maximize ?(subject_to = []) objective =
 let pp = Problem.pp
 
 type error =
-  | Missing_parameter of string
-  | Invalid_parameter of string
-  | Invalid_warm_start of string
   | Infeasible of string list
   | Unbounded
   | Iteration_limit
   | Solver_failed of string
 
 let error_to_string = function
-  | Missing_parameter name -> Printf.sprintf "parameter %s has no value" name
-  | Invalid_parameter msg -> "invalid parameter: " ^ msg
-  | Invalid_warm_start msg -> "invalid warm start: " ^ msg
   | Infeasible [] -> "the problem is infeasible"
   | Infeasible names ->
       "the problem is infeasible; the contradiction is among: "
@@ -346,6 +340,8 @@ let bind (e : Expr.t) values : Param.binding =
       if Array.length values <> p.dim then
         fail "bind: parameter %s has dimension %d, got %d values" p.name p.dim
           (Array.length values);
+      if not (Array.for_all Float.is_finite values) then
+        fail "bind: parameter %s has a value that is not finite" p.name;
       (p, Array.copy values)
   | _ -> fail "bind: %s is not a parameter" (Expr.describe e)
 
@@ -538,32 +534,25 @@ let ( let* ) = Result.bind
 let solve ?warm_start ?(params = []) (Compiled.Compiled c) =
   let (module S) = c.solver in
   let canon = c.canon in
-  let* () =
-    match
-      List.find_opt (fun p -> lookup_param params p = None) canon.params
-    with
-    | Some p -> Error (Missing_parameter p.name)
-    | None -> Ok ()
-  in
-  let* () =
-    match
-      List.find_opt
-        (fun (_, values) -> not (Array.for_all Float.is_finite values))
-        params
-    with
-    | Some ((p : Expr.param), _) ->
-        Error (Invalid_parameter (p.name ^ " has a value that is not finite"))
-    | None -> Ok ()
-  in
+  List.iter
+    (fun (p : Expr.param) ->
+      if lookup_param params p = None then
+        fail "solve: parameter %s has no value" p.name)
+    canon.params;
   let by_id = Hashtbl.create 8 in
-  let* () =
-    List.fold_left
-      (fun acc ((p : Expr.param), v) ->
-        let* () = acc in
-        if Hashtbl.mem by_id p.id then
-          Error (Invalid_parameter (p.name ^ " is bound more than once"))
-        else Ok (Hashtbl.replace by_id p.id v))
-      (Ok ()) params
+  List.iter
+    (fun ((p : Expr.param), v) ->
+      if Hashtbl.mem by_id p.id then
+        fail "solve: parameter %s is bound more than once" p.name;
+      Hashtbl.replace by_id p.id v)
+    params;
+  let warm_start =
+    Option.map
+      (fun (w : Solution.t) ->
+        if w.canon != canon then
+          fail "solve: the warm start is from a different problem";
+        w.raw)
+      warm_start
   in
   let data =
     Canon.data canon ~param:(fun pref ->
@@ -574,14 +563,6 @@ let solve ?warm_start ?(params = []) (Compiled.Compiled c) =
     else
       S.update c.work ?p:data.p ~q:data.q ?a:data.a ~b:data.b ()
       |> Result.map_error (fun msg -> Solver_failed msg)
-  in
-  let* warm_start =
-    match warm_start with
-    | None -> Ok None
-    | Some (w : Solution.t) ->
-        if w.canon == canon then Ok (Some w.raw)
-        else
-          Error (Invalid_warm_start "the solution is from a different problem")
   in
   match S.solve ?warm_start c.work with
   | Ok raw ->
