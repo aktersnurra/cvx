@@ -306,8 +306,8 @@ type error =
           solver gives no certificate. *)
   | Unbounded
   | Iteration_limit
-  (** The solver stopped before meeting its tolerances. SCS reports this for
-          every result it marks inaccurate. *)
+  (** The solver stopped before meeting its tolerances. OSQP and SCS report
+          this for every result they mark inaccurate. *)
   | Solver_failed of string
 
 val error_to_string : error -> string
@@ -387,7 +387,6 @@ module Solution : sig
       @raise Invalid_argument for a group, or a constraint the problem lacks. *)
   val dual : t -> Constraint.t -> float array
 
-  val status : t -> Solver.status
   val solver : t -> string
 
   (** The solution with the given variables at the given values and everything

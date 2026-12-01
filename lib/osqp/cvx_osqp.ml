@@ -67,19 +67,20 @@ let solver ?(settings = default_settings) () : Solver.t =
         | Some (w : Solver.raw) -> Osqp.warm_start t.osqp ~x:w.x ~y:w.y ()
       in
       match Result.bind started (fun () -> Osqp.solve t.osqp) with
-      | Ok sol ->
-        Ok
-          { x = sol.x
-          ; y = sol.y
-          ; status = (if sol.accurate then Optimal else Optimal_inaccurate)
-          }
-      | Error (Solve_failed (Primal_infeasible | Primal_infeasible_inaccurate)) ->
+      | Ok sol when sol.accurate -> Ok { x = sol.x; y = sol.y }
+      (* What OSQP marks inaccurate is where it stood when it ran out of
+         iterations: close by a looser measure, but not what was asked for. *)
+      | Ok _ -> Error Iteration_limit
+      | Error (Solve_failed Primal_infeasible) ->
         Error
           (Infeasible (Result.to_option (Osqp.primal_infeasibility_certificate t.osqp)))
-      | Error (Solve_failed (Dual_infeasible | Dual_infeasible_inaccurate)) ->
-        Error Unbounded
-      | Error (Solve_failed (Max_iter_reached | Time_limit_reached)) ->
-        Error Iteration_limit
+      | Error (Solve_failed Dual_infeasible) -> Error Unbounded
+      | Error
+          (Solve_failed
+             ( Max_iter_reached
+             | Time_limit_reached
+             | Primal_infeasible_inaccurate
+             | Dual_infeasible_inaccurate )) -> Error Iteration_limit
       | Error e -> Error (Failed ("OSQP: " ^ describe e))
     ;;
   end)

@@ -1,9 +1,5 @@
 (** The interface a solver package implements. *)
 
-type status =
-  | Optimal
-  | Optimal_inaccurate
-
 type failure =
   | Infeasible of float array option
   (** With the solver's certificate when it gives one: a multiplier per row
@@ -15,7 +11,6 @@ type failure =
 type raw =
   { x : float array (** primal, one entry per column of [A] *)
   ; y : float array (** dual, one entry per row of [A] *)
-  ; status : status
   }
 
 module type S = sig

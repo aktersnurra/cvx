@@ -96,7 +96,7 @@ let solver ?(settings = default_settings) () : Solver.t =
       match Scs.solve ~warm_start:(Option.is_some warm_start) ?prev_sol t.scs () with
       (* SCS has no status of its own for running out of iterations or
          time: it stops with its best guess and marks it inaccurate. *)
-      | Ok (sol, { status = Solved; _ }) -> Ok { x = sol.x; y = sol.y; status = Optimal }
+      | Ok (sol, { status = Solved; _ }) -> Ok { x = sol.x; y = sol.y }
       | Ok _ -> Error Iteration_limit
       | Error (Solve_failed (Infeasible, sol)) -> Error (Infeasible (Some sol.y))
       | Error (Solve_failed (Unbounded, _)) -> Error Unbounded

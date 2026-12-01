@@ -49,7 +49,6 @@ let fake : Solver.t =
         Ok
           { x = Array.init (Cone_program.num_vars p) float_of_int
           ; y = Array.init (Cone_program.num_rows p) float_of_int
-          ; status = Optimal
           }
     ;;
   end)

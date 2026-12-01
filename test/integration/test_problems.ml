@@ -704,6 +704,45 @@ let test_scs_iteration_limit () =
   | Error e -> Alcotest.failf "expected Iteration_limit, got %s" (error_to_string e)
 ;;
 
+(* OSQP has a status for stopping at its iteration limit close to a
+   solution. That is not a solution either: whatever the limit, the answer
+   is one that met the tolerances or it is Iteration_limit. *)
+let test_osqp_iteration_limit () =
+  let open Cvx in
+  let open Syntax in
+  let w = var 3 in
+  let sigma =
+    Psd.of_matrix [| [| 0.04; 0.01; 0. |]; [| 0.01; 0.09; 0.02 |]; [| 0.; 0.02; 0.16 |] |]
+  in
+  let problem =
+    maximize
+      (dot [| 0.05; 0.08; 0.12 |] w - (nonneg 2. * quad_form w sigma))
+      ~subject_to:[ sum w ==. 1.; w >=. 0. ]
+  in
+  let osqp max_iter =
+    Cvx_osqp.solver
+      ~settings:
+        { Cvx_osqp.default_settings with eps_abs = 1e-7; eps_rel = 1e-7; max_iter }
+      ()
+  in
+  let stopped = ref 0
+  and solved = ref 0 in
+  for max_iter = 1 to 300 do
+    match solve (compile ~solver:(osqp max_iter) problem) with
+    | Error Iteration_limit -> incr stopped
+    | Ok sol ->
+      incr solved;
+      (* The tolerance asked for on the budget row is 1e-7 of each side. *)
+      Alcotest.(check (float 2.5e-7))
+        (Printf.sprintf "the weights sum to one after %d iterations" max_iter)
+        1.
+        (Array.fold_left ( +. ) 0. (Solution.value sol w))
+    | Error e -> Alcotest.failf "after %d iterations: %s" max_iter (error_to_string e)
+  done;
+  Alcotest.(check bool) "some limits are too low" true (!stopped > 0);
+  Alcotest.(check bool) "some are enough" true (!solved > 0)
+;;
+
 let () =
   let case name f = Alcotest.test_case name `Quick f in
   Alcotest.run
@@ -746,6 +785,7 @@ let () =
         ; case "infeasible objective domain" test_infeasible_objective_domain
         ; case "atoms enforce their domains" test_atoms_enforce_their_domains
         ; case "SCS iteration limit" test_scs_iteration_limit
+        ; case "OSQP iteration limit" test_osqp_iteration_limit
         ] )
     ]
 ;;

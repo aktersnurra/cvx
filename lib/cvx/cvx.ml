@@ -488,7 +488,6 @@ module Solution = struct
        | None -> fail "Solution.dual: the constraint is not part of the problem")
   ;;
 
-  let status t = t.raw.status
   let solver t = t.solver
 
   let with_values t assignments =

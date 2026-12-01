@@ -1,7 +1,3 @@
-type status =
-  | Optimal
-  | Optimal_inaccurate
-
 type failure =
   | Infeasible of float array option
   | Unbounded
@@ -11,7 +7,6 @@ type failure =
 type raw =
   { x : float array
   ; y : float array
-  ; status : status
   }
 
 module type S = sig
