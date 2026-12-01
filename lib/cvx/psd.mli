@@ -2,15 +2,14 @@
 
 type t
 
-val of_matrix : float array array -> t
 (** Accepts singular matrices, including the zero matrix.
 
     @raise Invalid_argument
       if the matrix is empty, not square, has an entry that is not finite, is
       not symmetric, or is not positive semidefinite. Tolerances are relative to
       the largest entry. *)
+val of_matrix : float array array -> t
 
-val of_factor : ?diag:float array -> float array array -> t
 (** [of_factor ~diag f] is [fᵀf + diag], for a factor [f] with one row per
     factor and one column per variable, and a nonnegative [diag]. Positive
     semidefinite by construction, so nothing is factorized.
@@ -18,11 +17,12 @@ val of_factor : ?diag:float array -> float array array -> t
     @raise Invalid_argument
       if the dimensions disagree, an entry is not finite, or a [diag] entry is
       negative. *)
+val of_factor : ?diag:float array -> float array array -> t
 
 val dim : t -> int
 
-val factor : t -> (int * float) list array
 (** Sparse rows of a matrix [F] with [FᵀF] equal to the matrix. *)
+val factor : t -> (int * float) list array
 
-val to_matrix : t -> float array array
 (** [FᵀF], dense. *)
+val to_matrix : t -> float array array

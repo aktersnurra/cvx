@@ -17,13 +17,9 @@ let () =
     minimize
       (sum_for horizon (fun t -> quad_form x.%(succ t) q + quad_form u.%(t) r))
       ~subject_to:
-        [
-          x.%(0) == x0;
-          for_all horizon (fun t ->
-              [
-                x.%(succ t) == (a *@ x.%(t)) + (b *@ u.%(t));
-                norm_inf u.%(t) <=. 1.;
-              ]);
+        [ x.%(0) == x0
+        ; for_all horizon (fun t ->
+            [ x.%(succ t) == (a *@ x.%(t)) + (b *@ u.%(t)); norm_inf u.%(t) <=. 1. ])
         ]
   in
   let compiled = compile ~solver:(Cvx_osqp.solver ()) problem in
@@ -33,10 +29,15 @@ let () =
     match solve ?warm_start:!previous ~params:[ bind x0 !state ] compiled with
     | Error e -> prerr_endline (error_to_string e)
     | Ok sol ->
-        let input = (Solution.value sol (get u 0)).(0) in
-        Printf.printf "step %2d  position %7.4f  velocity %7.4f  input %7.4f\n"
-          step !state.(0) !state.(1) input;
-        previous := Some sol;
-        (* Apply the first input; the plant follows the model. *)
-        state := Solution.value sol (get x 1)
+      let input = (Solution.value sol (get u 0)).(0) in
+      Printf.printf
+        "step %2d  position %7.4f  velocity %7.4f  input %7.4f\n"
+        step
+        !state.(0)
+        !state.(1)
+        input;
+      previous := Some sol;
+      (* Apply the first input; the plant follows the model. *)
+      state := Solution.value sol (get x 1)
   done
+;;

@@ -3,12 +3,11 @@
 
 let () =
   let a =
-    [|
-      [| 1.0; 2.0; 0.0; 1.0 |];
-      [| 0.0; 1.0; -1.0; 0.5 |];
-      [| 3.0; 0.0; 1.0; -1.0 |];
-      [| 1.0; 1.0; 1.0; 1.0 |];
-      [| -2.0; 0.5; 0.0; 1.0 |];
+    [| [| 1.0; 2.0; 0.0; 1.0 |]
+     ; [| 0.0; 1.0; -1.0; 0.5 |]
+     ; [| 3.0; 0.0; 1.0; -1.0 |]
+     ; [| 1.0; 1.0; 1.0; 1.0 |]
+     ; [| -2.0; 0.5; 0.0; 1.0 |]
     |]
   in
   let b = [| 1.0; 0.5; 2.0; 1.0; -0.5 |] in
@@ -22,18 +21,20 @@ let () =
   in
   Format.printf "%a@.@." Cvx.pp (problem 1.0);
   (* No second-order cone is needed, so OSQP is chosen. *)
-  let solver =
-    Cvx.Solver.first_supported [ Cvx_osqp.solver (); Cvx_scs.solver () ]
-  in
+  let solver = Cvx.Solver.first_supported [ Cvx_osqp.solver (); Cvx_scs.solver () ] in
   List.iter
     (fun lam ->
-      match Cvx.solve (Cvx.compile ~solver (problem lam)) with
-      | Error e -> prerr_endline (Cvx.error_to_string e)
-      | Ok sol ->
-          Printf.printf "lambda = %4.1f  objective = %.4f  x = [%s]  (%s)\n" lam
-            (Cvx.Solution.objective sol)
-            (String.concat "; "
-               (Array.to_list
-                  (Array.map (Printf.sprintf "%.3f") (Cvx.Solution.value sol x))))
-            (Cvx.Solution.solver sol))
+       match Cvx.solve (Cvx.compile ~solver (problem lam)) with
+       | Error e -> prerr_endline (Cvx.error_to_string e)
+       | Ok sol ->
+         Printf.printf
+           "lambda = %4.1f  objective = %.4f  x = [%s]  (%s)\n"
+           lam
+           (Cvx.Solution.objective sol)
+           (String.concat
+              "; "
+              (Array.to_list
+                 (Array.map (Printf.sprintf "%.3f") (Cvx.Solution.value sol x))))
+           (Cvx.Solution.solver sol))
     [ 0.0; 1.0; 5.0 ]
+;;

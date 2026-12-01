@@ -28,18 +28,28 @@ let status_of_int = function
   | 1 -> Solved
   | 2 -> Solved_inaccurate
   | n -> Unknown n
+;;
 
-type t = { work : Bindings.scs_work structure ptr; m : int; n : int }
-type solution = { x : float array; y : float array; s : float array }
+type t =
+  { work : Bindings.scs_work structure ptr
+  ; m : int
+  ; n : int
+  }
 
-type info = {
-  iter : int;
-  status : status;
-  pobj : float;
-  dobj : float;
-  setup_time : float;
-  solve_time : float;
-}
+type solution =
+  { x : float array
+  ; y : float array
+  ; s : float array
+  }
+
+type info =
+  { iter : int
+  ; status : status
+  ; pobj : float
+  ; dobj : float
+  ; setup_time : float
+  ; solve_time : float
+  }
 
 type error =
   | Init_failed
@@ -47,76 +57,78 @@ type error =
   | Invalid_data of string
   | Update_failed of int
 
-type cone = {
-  z : int;
-  l : int;
-  bu : float array;
-  bl : float array;
-  q : int array;
-  s : int array;
-  cs : int array;
-  ep : int;
-  ed : int;
-  p : float array;
-}
+type cone =
+  { z : int
+  ; l : int
+  ; bu : float array
+  ; bl : float array
+  ; q : int array
+  ; s : int array
+  ; cs : int array
+  ; ep : int
+  ; ed : int
+  ; p : float array
+  }
 
 let empty_cone =
-  {
-    z = 0;
-    l = 0;
-    bu = [||];
-    bl = [||];
-    q = [||];
-    s = [||];
-    cs = [||];
-    ep = 0;
-    ed = 0;
-    p = [||];
+  { z = 0
+  ; l = 0
+  ; bu = [||]
+  ; bl = [||]
+  ; q = [||]
+  ; s = [||]
+  ; cs = [||]
+  ; ep = 0
+  ; ed = 0
+  ; p = [||]
   }
+;;
 
-type settings = {
-  normalize : bool;
-  scale : float;
-  adaptive_scale : bool;
-  rho_x : float;
-  max_iters : int;
-  eps_abs : float;
-  eps_rel : float;
-  eps_infeas : float;
-  alpha : float;
-  time_limit_secs : float;
-  verbose : bool;
-  warm_start : bool;
-  acceleration_lookback : int;
-  acceleration_interval : int;
-}
+type settings =
+  { normalize : bool
+  ; scale : float
+  ; adaptive_scale : bool
+  ; rho_x : float
+  ; max_iters : int
+  ; eps_abs : float
+  ; eps_rel : float
+  ; eps_infeas : float
+  ; alpha : float
+  ; time_limit_secs : float
+  ; verbose : bool
+  ; warm_start : bool
+  ; acceleration_lookback : int
+  ; acceleration_interval : int
+  }
 
 let default_settings =
-  {
-    normalize = true;
-    scale = 0.1;
-    adaptive_scale = true;
-    rho_x = 1e-6;
-    max_iters = 100000;
-    eps_abs = 1e-4;
-    eps_rel = 1e-4;
-    eps_infeas = 1e-7;
-    alpha = 1.5;
-    time_limit_secs = 0.0;
-    verbose = false;
-    warm_start = false;
-    acceleration_lookback = 10;
-    acceleration_interval = 10;
+  { normalize = true
+  ; scale = 0.1
+  ; adaptive_scale = true
+  ; rho_x = 1e-6
+  ; max_iters = 100000
+  ; eps_abs = 1e-4
+  ; eps_rel = 1e-4
+  ; eps_infeas = 1e-7
+  ; alpha = 1.5
+  ; time_limit_secs = 0.0
+  ; verbose = false
+  ; warm_start = false
+  ; acceleration_lookback = 10
+  ; acceleration_interval = 10
   }
+;;
 
 let floats arr = Bindings.to_carray ~t:Bindings.scs_float ~f:Fun.id arr
 let ints arr = Bindings.to_carray ~t:Bindings.scs_int ~f:Fun.id arr
 
 let carray_opt ~f arr =
-  if Array.length arr = 0 then (None, None)
-  else
+  if Array.length arr = 0
+  then None, None
+  else (
     let ca, ptr = f arr in
-    (Some ca, Some ptr)
+    Some ca, Some ptr)
+;;
 
 let floats_opt = carray_opt ~f:floats
 let ints_opt = carray_opt ~f:ints
@@ -132,7 +144,8 @@ let scs_of_csc (csc : Csc.t) =
   setf mat Bindings.Matrix.p p_ptr;
   setf mat Bindings.Matrix.m csc.nrows;
   setf mat Bindings.Matrix.n csc.ncols;
-  (mat, (x, i, p))
+  mat, (x, i, p)
+;;
 
 (* The returned struct points into buffers owned by the second component.
    The caller must keep that component reachable for as long as SCS may read
@@ -151,15 +164,15 @@ let to_scs_data ~(a : Csc.t) ?p ~b ~c () =
   setf data Bindings.Data.p (Option.map (fun (p_mat, _) -> addr p_mat) p);
   setf data Bindings.Data.b b_ptr;
   setf data Bindings.Data.c c_ptr;
-  (data, (a_mat, a_bufs, p, b_buf, c_buf), m, n)
+  data, (a_mat, a_bufs, p, b_buf, c_buf), m, n
+;;
 
 let configure_settings settings =
   let s = make Bindings.scs_settings in
   Bindings.scs_set_default_settings (addr s);
   setf s Bindings.Settings.normalize (scs_int_of_bool settings.normalize);
   setf s Bindings.Settings.scale settings.scale;
-  setf s Bindings.Settings.adaptive_scale
-    (scs_int_of_bool settings.adaptive_scale);
+  setf s Bindings.Settings.adaptive_scale (scs_int_of_bool settings.adaptive_scale);
   setf s Bindings.Settings.rho_x settings.rho_x;
   setf s Bindings.Settings.max_iters settings.max_iters;
   setf s Bindings.Settings.eps_abs settings.eps_abs;
@@ -172,6 +185,7 @@ let configure_settings settings =
   setf s Bindings.Settings.acceleration_lookback settings.acceleration_lookback;
   setf s Bindings.Settings.acceleration_interval settings.acceleration_interval;
   s
+;;
 
 (* Same ownership rule as [to_scs_data]. *)
 let configure_cone cone =
@@ -184,7 +198,9 @@ let configure_cone cone =
   let bl, bl_ptr = floats_opt cone.bl in
   setf k Bindings.Cone.bu bu_ptr;
   setf k Bindings.Cone.bl bl_ptr;
-  setf k Bindings.Cone.bsize
+  setf
+    k
+    Bindings.Cone.bsize
     (let n = Array.length cone.bu in
      if n = 0 then 0 else n + 1);
   let q, q_ptr = ints_opt cone.q in
@@ -199,7 +215,8 @@ let configure_cone cone =
   let p, p_ptr = floats_opt cone.p in
   setf k Bindings.Cone.p p_ptr;
   setf k Bindings.Cone.psize (Array.length cone.p);
-  (k, (bu, bl, q, s, cs, p))
+  k, (bu, bl, q, s, cs, p)
+;;
 
 let cleanup t = Bindings.scs_finish t.work
 
@@ -209,21 +226,25 @@ let cleanup t = Bindings.scs_finish t.work
 let invalid fmt = Printf.ksprintf (fun msg -> Error (Invalid_data msg)) fmt
 
 let check_length name ~expected arr =
-  if Array.length arr = expected then Ok ()
+  if Array.length arr = expected
+  then Ok ()
   else invalid "%s: expected length %d, got %d" name expected (Array.length arr)
+;;
 
 let check_length_opt name ~expected = function
   | None -> Ok ()
   | Some arr -> check_length name ~expected arr
+;;
 
 let check_p ~n = function
   | None -> Ok ()
   | Some (p : Csc.t) ->
-      if p.nrows <> n || p.ncols <> n then
-        invalid "p: expected %d x %d, got %d x %d" n n p.nrows p.ncols
-      else if not (Csc.is_upper_triangular p) then
-        invalid "p: has an entry below the diagonal"
-      else Ok ()
+    if p.nrows <> n || p.ncols <> n
+    then invalid "p: expected %d x %d, got %d x %d" n n p.nrows p.ncols
+    else if not (Csc.is_upper_triangular p)
+    then invalid "p: has an entry below the diagonal"
+    else Ok ()
+;;
 
 let setup ?(settings = default_settings) ~c ~(a : Csc.t) ~b ?p ~cone () =
   let* () = check_length "b" ~expected:a.nrows b in
@@ -234,11 +255,13 @@ let setup ?(settings = default_settings) ~c ~(a : Csc.t) ~b ?p ~cone () =
   let stgs = configure_settings settings in
   let work = Bindings.scs_init (addr d) (addr k) (addr stgs) in
   ignore (Sys.opaque_identity (d, d_bufs, k, k_bufs, stgs));
-  if is_null work then Error Init_failed
-  else
+  if is_null work
+  then Error Init_failed
+  else (
     let t = { work; n; m } in
     Gc.finalise (fun t -> cleanup t) t;
-    Ok t
+    Ok t)
+;;
 
 (* The finaliser on [t] frees the C workspace. Reading a field of [t] does not
    keep [t] alive, so without this a collection during the last operation on a
@@ -247,31 +270,32 @@ let keeping_alive t f =
   let result = f () in
   ignore (Sys.opaque_identity t);
   result
+;;
 
 let extract_info info =
-  {
-    iter = getf info Bindings.Info.iter;
-    status = getf info Bindings.Info.status_val |> status_of_int;
-    pobj = getf info Bindings.Info.pobj;
-    dobj = getf info Bindings.Info.dobj;
-    setup_time = getf info Bindings.Info.setup_time;
-    solve_time = getf info Bindings.Info.solve_time;
+  { iter = getf info Bindings.Info.iter
+  ; status = getf info Bindings.Info.status_val |> status_of_int
+  ; pobj = getf info Bindings.Info.pobj
+  ; dobj = getf info Bindings.Info.dobj
+  ; setup_time = getf info Bindings.Info.setup_time
+  ; solve_time = getf info Bindings.Info.solve_time
   }
+;;
 
 (* SCS writes the solution into the buffers it is given and only allocates
    when they are null. Passing OCaml-owned buffers on every call keeps all
    solution memory on the OCaml side: there is nothing for C to free. *)
 let solve ?(warm_start = false) ?prev_sol t () =
-  keeping_alive t @@ fun () ->
+  keeping_alive t
+  @@ fun () ->
   let buffer len initial =
     match initial with
     | None -> Ok (CArray.make Bindings.scs_float ~initial:0.0 len)
     | Some v when Array.length v = len -> Ok (floats v |> fst)
     | Some v ->
-        Error
-          (Invalid_data
-             (Printf.sprintf "prev_sol: expected length %d, got %d" len
-                (Array.length v)))
+      Error
+        (Invalid_data
+           (Printf.sprintf "prev_sol: expected length %d, got %d" len (Array.length v)))
   in
   let* x = buffer t.n (Option.map (fun (p : solution) -> p.x) prev_sol) in
   let* y = buffer t.m (Option.map (fun (p : solution) -> p.y) prev_sol) in
@@ -282,29 +306,28 @@ let solve ?(warm_start = false) ?prev_sol t () =
   setf solution Bindings.Solution.s (CArray.start s);
   let info = make Bindings.scs_info in
   let status =
-    Bindings.scs_solve t.work (addr solution) (addr info)
-      (scs_int_of_bool warm_start)
+    Bindings.scs_solve t.work (addr solution) (addr info) (scs_int_of_bool warm_start)
     |> status_of_int
   in
   let solution =
-    {
-      x = CArray.to_list x |> Array.of_list;
-      y = CArray.to_list y |> Array.of_list;
-      s = CArray.to_list s |> Array.of_list;
+    { x = CArray.to_list x |> Array.of_list
+    ; y = CArray.to_list y |> Array.of_list
+    ; s = CArray.to_list s |> Array.of_list
     }
   in
   match status with
   | Solved | Solved_inaccurate -> Ok (solution, extract_info info)
   | status -> Error (Solve_failed (status, solution))
+;;
 
 let update t ?b ?c () =
-  keeping_alive t @@ fun () ->
+  keeping_alive t
+  @@ fun () ->
   let* () = check_length_opt "b" ~expected:t.m b in
   let* () = check_length_opt "c" ~expected:t.n c in
   let b = Option.map floats b in
   let c = Option.map floats c in
-  let exitflag =
-    Bindings.scs_update t.work (Option.map snd b) (Option.map snd c)
-  in
+  let exitflag = Bindings.scs_update t.work (Option.map snd b) (Option.map snd c) in
   ignore (Sys.opaque_identity (b, c));
   if exitflag = 0 then Ok () else exitflag |> fun s -> Error (Update_failed s)
+;;

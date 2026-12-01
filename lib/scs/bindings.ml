@@ -4,24 +4,22 @@ open Ctypes
    widths. Linked into one process the ordinary way, one library's calls bind
    to the other's copy and crash. Opening the library with RTLD_LOCAL keeps its
    symbols out of the global scope, so each library binds to its own copy. *)
-let lib =
-  Dl.dlopen ~filename:"libscsdir.so" ~flags:[ Dl.RTLD_NOW; Dl.RTLD_LOCAL ]
-
+let lib = Dl.dlopen ~filename:"libscsdir.so" ~flags:[ Dl.RTLD_NOW; Dl.RTLD_LOCAL ]
 let foreign name typ = Foreign.foreign ~from:lib name typ
 
 let to_carray ~t ~f arr =
   let n = Array.length arr in
   let ca = CArray.make t n in
   Array.iteri (fun i v -> CArray.set ca i (f v)) arr;
-  (ca, CArray.start ca)
+  ca, CArray.start ca
+;;
 
 let scs_int = int
 let scs_float = double
 
 type scs_work
 
-let scs_work : scs_work structure typ =
-  typedef (structure "SCS_WORK") "SCS_WORK"
+let scs_work : scs_work structure typ = typedef (structure "SCS_WORK") "SCS_WORK"
 
 type scs_matrix
 
@@ -56,10 +54,7 @@ module Settings = struct
   let warm_start = field scs_settings "warm_start" scs_int
   let acceleration_lookback = field scs_settings "acceleration_lookback" scs_int
   let acceleration_interval = field scs_settings "acceleration_interval" scs_int
-
-  let write_data_filename =
-    field scs_settings "write_data_filename" (ptr_opt char)
-
+  let write_data_filename = field scs_settings "write_data_filename" (ptr_opt char)
   let log_csv_filename = field scs_settings "log_csv_filename" (ptr_opt char)
 end
 
@@ -148,23 +143,27 @@ end
 let () = seal scs_info
 
 let scs_init =
-  foreign "scs_init"
-    (ptr scs_data @-> ptr scs_cone @-> ptr scs_settings
-    @-> returning (ptr scs_work))
+  foreign
+    "scs_init"
+    (ptr scs_data @-> ptr scs_cone @-> ptr scs_settings @-> returning (ptr scs_work))
+;;
 
 let scs_solve =
-  foreign "scs_solve"
-    (ptr scs_work @-> ptr scs_solution @-> ptr scs_info @-> scs_int
-   @-> returning scs_int)
+  foreign
+    "scs_solve"
+    (ptr scs_work @-> ptr scs_solution @-> ptr scs_info @-> scs_int @-> returning scs_int)
+;;
 
 let scs_update =
-  foreign "scs_update"
-    (ptr scs_work @-> ptr_opt scs_float @-> ptr_opt scs_float
-   @-> returning scs_int)
+  foreign
+    "scs_update"
+    (ptr scs_work @-> ptr_opt scs_float @-> ptr_opt scs_float @-> returning scs_int)
+;;
 
 let scs_finish = foreign "scs_finish" (ptr scs_work @-> returning void)
 
 let scs_set_default_settings =
   foreign "scs_set_default_settings" (ptr scs_settings @-> returning void)
+;;
 
 let scs_version = foreign "scs_version" (void @-> returning string)

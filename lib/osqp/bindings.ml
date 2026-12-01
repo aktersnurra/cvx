@@ -11,7 +11,8 @@ let to_carray ~t ~f arr =
   let n = Array.length arr in
   let ca = CArray.make t n in
   Array.iteri (fun i v -> CArray.set ca i (f v)) arr;
-  (ca, CArray.start ca)
+  ca, CArray.start ca
+;;
 
 let osqp_int = int64_t
 let osqp_float = double
@@ -68,16 +69,9 @@ module Settings = struct
   let cg_tol_fraction = field osqp_settings "cg_tol_fraction" osqp_float
   let cg_precond = field osqp_settings "cg_precond" int
   let adaptive_rho = field osqp_settings "adaptive_rho" osqp_int
-
-  let adaptive_rho_interval =
-    field osqp_settings "adaptive_rho_interval" osqp_int
-
-  let adaptive_rho_fraction =
-    field osqp_settings "adaptive_rho_fraction" osqp_float
-
-  let adaptive_rho_tolerance =
-    field osqp_settings "adaptive_rho_tolerance" osqp_float
-
+  let adaptive_rho_interval = field osqp_settings "adaptive_rho_interval" osqp_int
+  let adaptive_rho_fraction = field osqp_settings "adaptive_rho_fraction" osqp_float
+  let adaptive_rho_tolerance = field osqp_settings "adaptive_rho_tolerance" osqp_float
   let max_iter = field osqp_settings "max_iter" osqp_int
   let eps_abs = field osqp_settings "eps_abs" osqp_float
   let eps_rel = field osqp_settings "eps_rel" osqp_float
@@ -134,50 +128,77 @@ end
 let () = seal osqp_solver
 
 let osqp_csc_matrix_new =
-  foreign "OSQPCscMatrix_new"
-    (osqp_int @-> osqp_int @-> osqp_int @-> ptr osqp_float @-> ptr osqp_int
-   @-> ptr osqp_int
-    @-> returning (ptr osqp_csc_matrix))
+  foreign
+    "OSQPCscMatrix_new"
+    (osqp_int
+     @-> osqp_int
+     @-> osqp_int
+     @-> ptr osqp_float
+     @-> ptr osqp_int
+     @-> ptr osqp_int
+     @-> returning (ptr osqp_csc_matrix))
+;;
 
 let osqp_csc_matrix_free =
   foreign "OSQPCscMatrix_free" (ptr osqp_csc_matrix @-> returning void)
+;;
 
 let osqp_solve = foreign "osqp_solve" (ptr osqp_solver @-> returning osqp_int)
 
 let osqp_setup =
-  foreign "osqp_setup"
+  foreign
+    "osqp_setup"
     (ptr (ptr osqp_solver)
-    @-> ptr osqp_csc_matrix @-> ptr osqp_float @-> ptr osqp_csc_matrix
-    @-> ptr osqp_float @-> ptr osqp_float @-> osqp_int @-> osqp_int
-    @-> ptr osqp_settings @-> returning osqp_int)
+     @-> ptr osqp_csc_matrix
+     @-> ptr osqp_float
+     @-> ptr osqp_csc_matrix
+     @-> ptr osqp_float
+     @-> ptr osqp_float
+     @-> osqp_int
+     @-> osqp_int
+     @-> ptr osqp_settings
+     @-> returning osqp_int)
+;;
 
 let osqp_cleanup = foreign "osqp_cleanup" (ptr osqp_solver @-> returning void)
-
-let osqp_settings_new =
-  foreign "OSQPSettings_new" (void @-> returning (ptr osqp_settings))
-
-let osqp_settings_free =
-  foreign "OSQPSettings_free" (ptr osqp_settings @-> returning void)
+let osqp_settings_new = foreign "OSQPSettings_new" (void @-> returning (ptr osqp_settings))
+let osqp_settings_free = foreign "OSQPSettings_free" (ptr osqp_settings @-> returning void)
 
 let osqp_set_default_settings =
   foreign "osqp_set_default_settings" (ptr osqp_settings @-> returning void)
+;;
 
 let osqp_get_solution =
-  foreign "osqp_get_solution"
+  foreign
+    "osqp_get_solution"
     (ptr osqp_solver @-> ptr osqp_solution @-> returning osqp_int)
+;;
 
 let osqp_update_data_vec =
-  foreign "osqp_update_data_vec"
-    (ptr osqp_solver @-> ptr_opt osqp_float @-> ptr_opt osqp_float
-   @-> ptr_opt osqp_float @-> returning osqp_int)
+  foreign
+    "osqp_update_data_vec"
+    (ptr osqp_solver
+     @-> ptr_opt osqp_float
+     @-> ptr_opt osqp_float
+     @-> ptr_opt osqp_float
+     @-> returning osqp_int)
+;;
 
 let osqp_update_data_mat =
-  foreign "osqp_update_data_mat"
-    (ptr osqp_solver @-> ptr_opt osqp_float @-> ptr_opt osqp_int @-> osqp_int
-   @-> ptr_opt osqp_float @-> ptr_opt osqp_int @-> osqp_int
-   @-> returning osqp_int)
+  foreign
+    "osqp_update_data_mat"
+    (ptr osqp_solver
+     @-> ptr_opt osqp_float
+     @-> ptr_opt osqp_int
+     @-> osqp_int
+     @-> ptr_opt osqp_float
+     @-> ptr_opt osqp_int
+     @-> osqp_int
+     @-> returning osqp_int)
+;;
 
 let osqp_warm_start =
-  foreign "osqp_warm_start"
-    (ptr osqp_solver @-> ptr_opt osqp_float @-> ptr_opt osqp_float
-   @-> returning osqp_int)
+  foreign
+    "osqp_warm_start"
+    (ptr osqp_solver @-> ptr_opt osqp_float @-> ptr_opt osqp_float @-> returning osqp_int)
+;;

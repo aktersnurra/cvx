@@ -16,14 +16,19 @@ let describe : Osqp.error -> string = function
   | Update_vectors_failed n -> Printf.sprintf "vector update failed (%d)" n
   | Update_matrices_failed n -> Printf.sprintf "matrix update failed (%d)" n
   | Invalid_data msg -> "invalid data: " ^ msg
+;;
 
 (* Ax + s = b with s = 0 is b <= Ax <= b; with s >= 0 it is Ax <= b. *)
 let lower (cones : Cone_program.cones) b =
   Array.mapi (fun i v -> if i < cones.zero then v else -.infinity_bound) b
+;;
 
 let solver ?(settings = default_settings) () : Solver.t =
   (module struct
-    type t = { osqp : Osqp.t; cones : Cone_program.cones }
+    type t =
+      { osqp : Osqp.t
+      ; cones : Cone_program.cones
+      }
 
     let name = "OSQP"
     let supports = Cone_program.is_qp
@@ -31,25 +36,29 @@ let solver ?(settings = default_settings) () : Solver.t =
     let error r = Result.map_error (fun e -> "OSQP: " ^ describe e) r
 
     let setup (program : Cone_program.t) =
-      if not (supports program) then
-        Error "OSQP: the program has cones other than zero and nonnegative"
+      if not (supports program)
+      then Error "OSQP: the program has cones other than zero and nonnegative"
       else
-        Osqp.setup ~settings ~p:program.p ~q:program.q ~a:program.a
+        Osqp.setup
+          ~settings
+          ~p:program.p
+          ~q:program.q
+          ~a:program.a
           ~l:(lower program.cones program.b)
-          ~u:program.b ()
+          ~u:program.b
+          ()
         |> Result.map (fun osqp -> { osqp; cones = program.cones })
         |> error
+    ;;
 
     let update t ?p ?q ?a ?b () =
       let matrices =
-        if p = None && a = None then Ok ()
-        else Osqp.update_matrices t.osqp ?p ?a ()
+        if p = None && a = None then Ok () else Osqp.update_matrices t.osqp ?p ?a ()
       in
       Result.bind matrices (fun () ->
-          Osqp.update_vectors t.osqp ?q
-            ?l:(Option.map (lower t.cones) b)
-            ?u:b ())
+        Osqp.update_vectors t.osqp ?q ?l:(Option.map (lower t.cones) b) ?u:b ())
       |> error
+    ;;
 
     let solve ?warm_start t : (Solver.raw, Solver.failure) result =
       let started =
@@ -59,20 +68,19 @@ let solver ?(settings = default_settings) () : Solver.t =
       in
       match Result.bind started (fun () -> Osqp.solve t.osqp) with
       | Ok sol ->
-          Ok
-            {
-              x = sol.x;
-              y = sol.y;
-              status = (if sol.accurate then Optimal else Optimal_inaccurate);
-            }
-      | Error (Solve_failed (Primal_infeasible | Primal_infeasible_inaccurate))
-        ->
-          Error
-            (Infeasible
-               (Result.to_option (Osqp.primal_infeasibility_certificate t.osqp)))
+        Ok
+          { x = sol.x
+          ; y = sol.y
+          ; status = (if sol.accurate then Optimal else Optimal_inaccurate)
+          }
+      | Error (Solve_failed (Primal_infeasible | Primal_infeasible_inaccurate)) ->
+        Error
+          (Infeasible (Result.to_option (Osqp.primal_infeasibility_certificate t.osqp)))
       | Error (Solve_failed (Dual_infeasible | Dual_infeasible_inaccurate)) ->
-          Error Unbounded
+        Error Unbounded
       | Error (Solve_failed (Max_iter_reached | Time_limit_reached)) ->
-          Error Iteration_limit
+        Error Iteration_limit
       | Error e -> Error (Failed ("OSQP: " ^ describe e))
+    ;;
   end)
+;;

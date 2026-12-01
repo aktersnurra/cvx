@@ -10,6 +10,7 @@ let scs =
   Cvx_scs.solver
     ~settings:{ Cvx_scs.default_settings with eps_abs = 1e-9; eps_rel = 1e-9 }
     ()
+;;
 
 let graph_form_matches_value (num : Atoms.numeric) tc =
   let n = draw tc ~label:"n" (integers ~min_value:2 ~max_value:5 ()) in
@@ -19,8 +20,7 @@ let graph_form_matches_value (num : Atoms.numeric) tc =
     | Positive -> floats ~min_value:0.1 ~max_value:3. ()
   in
   let x =
-    draw tc ~label:"x" (lists elements ~min_size:n ~max_size:n ())
-    |> Array.of_list
+    draw tc ~label:"x" (lists elements ~min_size:n ~max_size:n ()) |> Array.of_list
   in
   let expected = num.value x in
   let problem, optimum = num.problem x in
@@ -30,21 +30,25 @@ let graph_form_matches_value (num : Atoms.numeric) tc =
   | Error Iteration_limit -> assume tc false
   | Error e -> require tc ~msg:("solve failed: " ^ Cvx.error_to_string e) false
   | Ok sol ->
-      let optimum = optimum sol in
-      note tc (Printf.sprintf "value %g, optimum %g" expected optimum);
-      require tc ~msg:"optimum differs from the atom's value"
-        (Float.abs (optimum -. expected) <= 1e-4 *. (1.0 +. Float.abs expected))
+    let optimum = optimum sol in
+    note tc (Printf.sprintf "value %g, optimum %g" expected optimum);
+    require
+      tc
+      ~msg:"optimum differs from the atom's value"
+      (Float.abs (optimum -. expected) <= 1e-4 *. (1.0 +. Float.abs expected))
+;;
 
 let () =
   let settings = Hegel.Settings.create ~test_cases:25 () in
   let cases =
     List.filter_map
       (fun (atom : Atoms.t) ->
-        Option.map
-          (fun num ->
-            Alcotest.test_case atom.name `Quick (fun () ->
+         Option.map
+           (fun num ->
+              Alcotest.test_case atom.name `Quick (fun () ->
                 run_hegel_test ~settings (graph_form_matches_value num)))
-          atom.numeric)
+           atom.numeric)
       Atoms.all
   in
-  Alcotest.run "Graph forms" [ ("optimum equals value", cases) ]
+  Alcotest.run "Graph forms" [ "optimum equals value", cases ]
+;;

@@ -32,6 +32,7 @@ let test_buy_and_hold () =
   close "largest fall" (0.275 /. 1.05) s.max_drawdown;
   close "turnover" 0. s.turnover;
   close "costs" 0. s.costs
+;;
 
 (* Back to half and half each period, at 1% of what is traded. In the second
    period 0.55 / 1.05 - 0.5 is sold and bought, 1/21 in all, costing 1/2100:
@@ -48,20 +49,20 @@ let test_rebalancing_with_costs () =
   close "turnover, the mean of half the trades" (1. /. 84.) s.turnover;
   close "costs" (1. /. 2100.) s.costs;
   close "mean return" ((0.05 -. 0.25 -. (1. /. 2100.)) /. 2.) s.mean_return
+;;
 
 (* Returns of 10% and 30%: mean 0.2, standard deviation sqrt 0.02, and with
    four periods a year the ratio is doubled. *)
 let test_summary () =
   let all_in ~history:_ ~holdings:_ = [| 1. |] in
-  let steps =
-    Backtest.run ~initial:[| 1. |] ~policy:all_in [| [| 0.1 |]; [| 0.3 |] |]
-  in
+  let steps = Backtest.run ~initial:[| 1. |] ~policy:all_in [| [| 0.1 |]; [| 0.3 |] |] in
   let s = Backtest.summary ~periods_per_year:4. steps in
   close "mean" 0.2 s.mean_return;
   close "volatility" (Float.sqrt 0.02) s.volatility;
   close "ratio" (2. *. 0.2 /. Float.sqrt 0.02) s.sharpe;
   close "total" 0.43 s.total_return;
   close "never fell" 0. s.max_drawdown
+;;
 
 (* What is not held is cash that earns nothing, and costs come out of it. *)
 let test_partly_invested () =
@@ -69,6 +70,7 @@ let test_partly_invested () =
   let steps = Backtest.run ~initial:[| 0.; 0. |] ~policy:third returns in
   close "return on the part invested" 0.03 steps.(0).return;
   close "value" 1.03 steps.(0).value
+;;
 
 (* A policy sees the periods before the one it decides for, and no more. *)
 let test_no_looking_ahead () =
@@ -82,32 +84,29 @@ let test_no_looking_ahead () =
     "histories"
     [ [||]; [| returns.(0) |] ]
     (List.rev !seen)
+;;
 
 (* Twice short an asset that doubles: everything is lost, and the run ends
    there. *)
 let test_ruin () =
   let short ~history:_ ~holdings:_ = [| -1.; 2. |] in
   let steps =
-    Backtest.run ~initial:[| 0.; 1. |] ~policy:short
-      [| [| 1.; 0. |]; [| 0.; 0. |] |]
+    Backtest.run ~initial:[| 0.; 1. |] ~policy:short [| [| 1.; 0. |]; [| 0.; 0. |] |]
   in
   Alcotest.(check int) "stops" 1 (Array.length steps);
   close "nothing left" 0. steps.(0).value;
   close "all of it" 1. (Backtest.summary steps).max_drawdown
+;;
 
 (* Left alone, each asset compounds on its own. *)
 let buy_and_hold_compounds tc =
-  let periods =
-    draw tc ~label:"periods" (integers ~min_value:1 ~max_value:10 ())
-  in
-  let assets =
-    draw tc ~label:"assets" (integers ~min_value:1 ~max_value:4 ())
-  in
+  let periods = draw tc ~label:"periods" (integers ~min_value:1 ~max_value:10 ()) in
+  let assets = draw tc ~label:"assets" (integers ~min_value:1 ~max_value:4 ()) in
   let row label lo hi =
-    draw tc ~label
-      (lists
-         (floats ~min_value:lo ~max_value:hi ())
-         ~min_size:assets ~max_size:assets ())
+    draw
+      tc
+      ~label
+      (lists (floats ~min_value:lo ~max_value:hi ()) ~min_size:assets ~max_size:assets ())
     |> Array.of_list
   in
   let r = Array.init periods (fun _ -> row "returns" (-0.9) 1.) in
@@ -118,65 +117,68 @@ let buy_and_hold_compounds tc =
   let expected = ref 0. in
   Array.iteri
     (fun i w ->
-      expected :=
-        !expected
-        +. (w *. Array.fold_left (fun g row -> g *. (1. +. row.(i))) 1. r))
+       expected
+       := !expected +. (w *. Array.fold_left (fun g row -> g *. (1. +. row.(i))) 1. r))
     initial;
   let final = steps.(periods - 1).value in
-  require tc
+  require
+    tc
     ~msg:(Printf.sprintf "expected %.12g, got %.12g" !expected final)
     (Float.abs (final -. !expected) <= 1e-9 *. (1. +. !expected));
   Array.iter
     (fun (s : Backtest.step) ->
-      require tc ~msg:"nothing is traded"
-        (Array.for_all (fun z -> Float.abs z <= 1e-12) s.trades))
+       require
+         tc
+         ~msg:"nothing is traded"
+         (Array.for_all (fun z -> Float.abs z <= 1e-12) s.trades))
     steps
+;;
 
 let raises f =
-  match f () with _ -> false | exception Invalid_argument _ -> true
+  match f () with
+  | _ -> false
+  | exception Invalid_argument _ -> true
+;;
 
 let test_inputs () =
   let rejected name f = Alcotest.(check bool) name true (raises f) in
-  rejected "no periods" (fun () ->
-      Backtest.run ~initial:[| 1. |] ~policy:hold [||]);
+  rejected "no periods" (fun () -> Backtest.run ~initial:[| 1. |] ~policy:hold [||]);
   rejected "initial weights of another length" (fun () ->
-      Backtest.run ~initial:[| 1. |] ~policy:hold returns);
+    Backtest.run ~initial:[| 1. |] ~policy:hold returns);
   rejected "a row of another length" (fun () ->
-      Backtest.run ~initial:[| 0.5; 0.5 |] ~policy:hold
-        [| [| 0.1; 0. |]; [| 0.1 |] |]);
+    Backtest.run ~initial:[| 0.5; 0.5 |] ~policy:hold [| [| 0.1; 0. |]; [| 0.1 |] |]);
   rejected "a return below -1" (fun () ->
-      Backtest.run ~initial:[| 0.5; 0.5 |] ~policy:hold [| [| -1.5; 0. |] |]);
+    Backtest.run ~initial:[| 0.5; 0.5 |] ~policy:hold [| [| -1.5; 0. |] |]);
   rejected "a policy that returns another length" (fun () ->
-      Backtest.run ~initial:[| 0.5; 0.5 |]
-        ~policy:(fun ~history:_ ~holdings:_ -> [| 1. |])
-        returns);
+    Backtest.run
+      ~initial:[| 0.5; 0.5 |]
+      ~policy:(fun ~history:_ ~holdings:_ -> [| 1. |])
+      returns);
   rejected "a policy that returns no number" (fun () ->
-      Backtest.run ~initial:[| 0.5; 0.5 |]
-        ~policy:(fun ~history:_ ~holdings:_ -> [| Float.nan; 1. |])
-        returns);
+    Backtest.run
+      ~initial:[| 0.5; 0.5 |]
+      ~policy:(fun ~history:_ ~holdings:_ -> [| Float.nan; 1. |])
+      returns);
   rejected "a negative cost" (fun () ->
-      Backtest.run
-        ~cost:(fun _ -> -0.1)
-        ~initial:[| 0.5; 0.5 |] ~policy:hold returns);
+    Backtest.run ~cost:(fun _ -> -0.1) ~initial:[| 0.5; 0.5 |] ~policy:hold returns);
   rejected "a summary of nothing" (fun () -> Backtest.summary [||])
+;;
 
 let () =
   let case name f = Alcotest.test_case name `Quick f in
-  Alcotest.run "Backtest"
-    [
-      ( "by hand",
-        [
-          case "buy and hold" test_buy_and_hold;
-          case "rebalancing with costs" test_rebalancing_with_costs;
-          case "summary" test_summary;
-          case "partly invested" test_partly_invested;
-          case "no looking ahead" test_no_looking_ahead;
-          case "ruin" test_ruin;
-        ] );
-      ( "properties",
-        [
-          case "buy and hold compounds" (fun () ->
-              run_hegel_test buy_and_hold_compounds);
-        ] );
-      ("inputs", [ case "rejected" test_inputs ]);
+  Alcotest.run
+    "Backtest"
+    [ ( "by hand"
+      , [ case "buy and hold" test_buy_and_hold
+        ; case "rebalancing with costs" test_rebalancing_with_costs
+        ; case "summary" test_summary
+        ; case "partly invested" test_partly_invested
+        ; case "no looking ahead" test_no_looking_ahead
+        ; case "ruin" test_ruin
+        ] )
+    ; ( "properties"
+      , [ case "buy and hold compounds" (fun () -> run_hegel_test buy_and_hold_compounds)
+        ] )
+    ; "inputs", [ case "rejected" test_inputs ]
     ]
+;;

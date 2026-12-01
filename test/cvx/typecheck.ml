@@ -5,6 +5,7 @@ let type_structure scope source =
   let structure = Parse.implementation (Lexing.from_string source) in
   let _, _, _, _, scope = Typemod.type_structure scope structure in
   scope
+;;
 
 let scope = ref None
 
@@ -15,6 +16,7 @@ let init ~cmi_dirs =
   Clflags.include_dirs := cmi_dirs;
   Compmisc.init_path ();
   scope := Some (type_structure (Compmisc.initial_env ()) "open Cvx")
+;;
 
 (* [None] when the source type-checks, otherwise the compiler's message. *)
 let type_error source =
@@ -25,11 +27,10 @@ let type_error source =
   in
   match type_structure scope source with
   | _ -> None
-  | exception ((Typecore.Error _ | Typemod.Error _ | Typetexp.Error _) as e)
-    -> (
-      match Location.error_of_exn e with
-      | Some (`Ok report) ->
-          Some (Format.asprintf "%a" Location.print_report report)
-      | _ -> Some (Printexc.to_string e))
+  | exception ((Typecore.Error _ | Typemod.Error _ | Typetexp.Error _) as e) ->
+    (match Location.error_of_exn e with
+     | Some (`Ok report) -> Some (Format.asprintf "%a" Location.print_report report)
+     | _ -> Some (Printexc.to_string e))
+;;
 
 let type_checks source = type_error source = None

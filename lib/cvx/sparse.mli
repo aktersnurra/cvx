@@ -6,15 +6,14 @@
     the set of stored positions is the matrix's {e pattern}, and it is what a
     solver fixes at setup. *)
 module Csc : sig
-  type t = {
-    nrows : int;
-    ncols : int;
-    values : float array;
-    row_indices : int array;
-    col_pointers : int array;
-  }
+  type t =
+    { nrows : int
+    ; ncols : int
+    ; values : float array
+    ; row_indices : int array
+    ; col_pointers : int array
+    }
 
-  val of_triplets : nrows:int -> ncols:int -> (int * int * float) list -> t
   (** [of_triplets ~nrows ~ncols entries] builds a matrix from
       [(row, col, value)] entries in any order. Values at a repeated position
       are summed. Every position given is stored, including zeros, so the
@@ -23,24 +22,25 @@ module Csc : sig
       @raise Invalid_argument
         if a dimension is negative, a position is outside the matrix, or a value
         is not finite. *)
+  val of_triplets : nrows:int -> ncols:int -> (int * int * float) list -> t
 
-  val of_dense : ?eps:float -> float array array -> t
   (** Stores the entries whose absolute value exceeds [eps] (default [0.]), so
       the pattern depends on the values.
 
       @raise Invalid_argument
         if the matrix has no rows or no columns, its rows differ in length, or
         an entry is not finite. *)
+  val of_dense : ?eps:float -> float array array -> t
 
-  val nnz : t -> int
   (** Number of stored entries. *)
+  val nnz : t -> int
 
-  val same_pattern : t -> t -> bool
   (** Same dimensions and the same stored positions. *)
+  val same_pattern : t -> t -> bool
 
-  val upper_triangle : t -> t
   (** The stored entries on or above the diagonal. *)
+  val upper_triangle : t -> t
 
-  val is_upper_triangular : t -> bool
   (** No entry is stored below the diagonal. *)
+  val is_upper_triangular : t -> bool
 end
