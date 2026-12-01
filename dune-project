@@ -21,7 +21,7 @@
  (depends
   (ocaml (>= 5.3))
   (alcotest :with-test)
-  (hegel (and (= 0.25.0) :with-test)))
+  (hegel (and (>= 0.25.0) :with-test)))
  (tags
   (optimization "convex-optimization")))
 
@@ -51,7 +51,7 @@
   ctypes-foreign
   (cvx-osqp (and (= :version) :with-test))
   (alcotest :with-test)
-  (hegel (and (= 0.25.0) :with-test)))
+  (hegel (and (>= 0.25.0) :with-test)))
  (tags
   (optimization "conic-programming" scs)))
 
@@ -80,6 +80,6 @@
   (cvx-osqp (and (= :version) :with-test))
   (cvx-scs (and (= :version) :with-test))
   (alcotest :with-test)
-  (hegel (and (= 0.25.0) :with-test)))
+  (hegel (and (>= 0.25.0) :with-test)))
  (tags
   (optimization portfolio finance)))

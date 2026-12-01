@@ -90,11 +90,20 @@ let triplets_well_formed tc =
   require_well_formed tc (Csc.of_triplets ~nrows ~ncols entries)
 ;;
 
+(* The matrix stores exactly [expected] entries. *)
+let stores tc c expected =
+  let stored = Csc.nnz c in
+  require
+    tc
+    ~msg:(Printf.sprintf "%d entries stored, %d expected" stored expected)
+    (stored = expected)
+;;
+
 let triplets_store_every_position tc =
   let nrows, ncols, entries = triplets tc in
   let positions = List.sort_uniq compare (List.map (fun (i, j, _) -> i, j) entries) in
   let c = Csc.of_triplets ~nrows ~ncols entries in
-  require_equal tc Sexplib0.Sexp_conv.sexp_of_int (Csc.nnz c) (List.length positions)
+  stores tc c (List.length positions)
 ;;
 
 (* The pattern must not depend on the values, zeros included: a later update
@@ -204,11 +213,7 @@ let csc_stores_exactly_the_nonzeros tc =
   let m = rectangular tc ~elements:finite in
   let c = Csc.of_dense m in
   require tc ~msg:"a stored value is zero" (Array.for_all (fun v -> v <> 0.0) c.values);
-  require_equal
-    tc
-    Sexplib0.Sexp_conv.sexp_of_int
-    (Csc.nnz c)
-    (count_matrix (fun v -> v <> 0.0) m)
+  stores tc c (count_matrix (fun v -> v <> 0.0) m)
 ;;
 
 let csc_eps_drops_small_entries tc =
@@ -219,11 +224,7 @@ let csc_eps_drops_small_entries tc =
     tc
     ~msg:"a stored value is within eps of zero"
     (Array.for_all (fun v -> Float.abs v > eps) c.values);
-  require_equal
-    tc
-    Sexplib0.Sexp_conv.sexp_of_int
-    (Csc.nnz c)
-    (count_matrix (fun v -> Float.abs v > eps) m)
+  stores tc c (count_matrix (fun v -> Float.abs v > eps) m)
 ;;
 
 let csc_rejects_non_finite tc =

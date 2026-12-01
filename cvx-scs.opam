@@ -17,7 +17,7 @@ depends: [
   "ctypes-foreign"
   "cvx-osqp" {= version & with-test}
   "alcotest" {with-test}
-  "hegel" {= "0.25.0" & with-test}
+  "hegel" {>= "0.25.0" & with-test}
   "odoc" {with-doc}
 ]
 build: [
