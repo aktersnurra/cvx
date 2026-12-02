@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 - 2026-12-02
 
 ### cvx-allocation, formerly cvx-portfolio
 
