@@ -1,0 +1,54 @@
+claude --resume d1f46fe5-4f1f-425c-a117-5ce1a0d6e39b
+
+DSL (GADTs) → compile → solver
+
+---
+For conic problems the standard form is different. SCS solves:
+
+**minimize** `c'x` subject to `Ax + s = b`, `s ∈ cone`
+
+No quadratic term in the objective — everything must be linear. So if the user writes `quad_form(w, Σ)`, the compiler must reformulate it.
+
+**Example: same portfolio problem for SCS**
+
+User writes:
+```
+minimize ½w'Σw - μ'w  subject to 1'w = 1, w ≥ 0
+```
+
+The compiler must introduce an auxiliary variable `t` and rewrite:
+
+```
+minimize t - μ'w
+subject to:
+  ½w'Σw ≤ t              (epigraph reformulation)
+  1'w = 1
+  w ≥ 0
+```
+
+The quadratic constraint `½w'Σw ≤ t` becomes a rotated second-order cone via Cholesky: if `Σ = LL'`, then `½w'Σw ≤ t` is equivalent to `‖Lw‖² ≤ 2t`, which is a rotated SOC constraint.
+
+So the variable vector goes from `[w₁, w₂, w₃]` (3 vars) to `[w₁, w₂, w₃, t, z₁, z₂, z₃]` (7 vars) where `z = Lw`.
+
+**The refactor:**
+
+The QP compiler extracts coefficients into matrices. The conic compiler does more:
+
+1. **Epigraph lifting** — replace nonlinear objectives with `minimize t` plus a constraint linking `t` to the original expression
+2. **Cone decomposition** — translate each atom into cone memberships (SOC, exponential, etc.)
+3. **Auxiliary variables** — track new variables introduced during decomposition
+4. **Row ordering** — SCS requires A rows ordered by cone type: zero cone first, then positive orthant, then SOC, etc.
+
+In terms of code, the QP path stays as-is. You add a separate conic compilation path:
+
+```ocaml
+let compile problem =
+  if is_qp problem then
+    `Qp (compile_qp problem)
+  else
+    `Conic (compile_conic problem)
+```
+
+It's not a refactor — it's an addition. The QP compiler is ~100 lines. The conic compiler is ~300-500 lines depending on how many atoms you support. Each new atom (norm2, log, exp, etc.) adds ~20-50 lines of canonicalization logic.
+
+**My suggestion:** build the QP compiler first. Get portfolio optimization working end-to-end through the DSL. Then add conic atoms one at a time — `norm2` first (simplest cone), then `log` (exponential cone), etc. Each one is a self-contained addition.
