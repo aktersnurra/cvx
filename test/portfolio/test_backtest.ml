@@ -12,8 +12,8 @@ let close_arr = Alcotest.(check (array (float 1e-9)))
 
 (* The first asset gains 10% and then loses half; the second is cash. *)
 let returns = [| [| 0.10; 0. |]; [| -0.50; 0. |] |]
-let hold ~history:_ ~holdings = holdings
-let even ~history:_ ~holdings:_ = [| 0.5; 0.5 |]
+let hold ~history:_ ~holdings ~drawdown:_ = holdings
+let even ~history:_ ~holdings:_ ~drawdown:_ = [| 0.5; 0.5 |]
 
 (* Half in each and left alone: 0.5 * 1.1 * 0.5 + 0.5 = 0.775. After the
    first period the value is 1.05 and the first asset is 0.55 of it. *)
@@ -57,7 +57,7 @@ let test_rebalancing_with_costs () =
    thirds, whatever was paid. *)
 let test_weights_after_a_cost () =
   let cost z = 0.01 *. Array.fold_left (fun s v -> s +. Float.abs v) 0. z in
-  let policy ~history ~holdings =
+  let policy ~history ~holdings ~drawdown:_ =
     if Array.length history = 1 then [| 0.5; 0.5 |] else holdings
   in
   let steps =
@@ -74,7 +74,7 @@ let test_weights_after_a_cost () =
 (* Returns of 10% and 30%: mean 0.2, standard deviation sqrt 0.02, and with
    four periods a year the ratio is doubled. *)
 let test_summary () =
-  let all_in ~history:_ ~holdings:_ = [| 1. |] in
+  let all_in ~history:_ ~holdings:_ ~drawdown:_ = [| 1. |] in
   let steps = Backtest.run ~initial:[| 1. |] ~policy:all_in [| [| 0.1 |]; [| 0.3 |] |] in
   let s = Backtest.summary ~periods_per_year:4. steps in
   close "mean" 0.2 s.mean_return;
@@ -86,7 +86,7 @@ let test_summary () =
 
 (* What is not held is cash that earns nothing, and costs come out of it. *)
 let test_partly_invested () =
-  let third ~history:_ ~holdings:_ = [| 0.3; 0. |] in
+  let third ~history:_ ~holdings:_ ~drawdown:_ = [| 0.3; 0. |] in
   let steps = Backtest.run ~initial:[| 0.; 0. |] ~policy:third returns in
   close "return on the part invested" 0.03 steps.(0).return;
   close "value" 1.03 steps.(0).value
@@ -95,7 +95,7 @@ let test_partly_invested () =
 (* A policy sees the periods before the one it decides for, and no more. *)
 let test_no_looking_ahead () =
   let seen = ref [] in
-  let policy ~history ~holdings =
+  let policy ~history ~holdings ~drawdown:_ =
     seen := history :: !seen;
     holdings
   in
@@ -109,7 +109,7 @@ let test_no_looking_ahead () =
 (* Short the whole value of an asset that doubles: everything is lost, and the run ends
    there. *)
 let test_ruin () =
-  let short ~history:_ ~holdings:_ = [| -1.; 2. |] in
+  let short ~history:_ ~holdings:_ ~drawdown:_ = [| -1.; 2. |] in
   let steps =
     Backtest.run ~initial:[| 0.; 1. |] ~policy:short [| [| 1.; 0. |]; [| 0.; 0. |] |]
   in
@@ -118,7 +118,7 @@ let test_ruin () =
   close "all of it" 1. (Backtest.summary steps).max_drawdown;
   (* More than everything cannot be lost: three times short, the weights
      alone would give a return of -3. *)
-  let shorter ~history:_ ~holdings:_ = [| -3.; 4. |] in
+  let shorter ~history:_ ~holdings:_ ~drawdown:_ = [| -3.; 4. |] in
   let steps = Backtest.run ~initial:[| 0.; 1. |] ~policy:shorter [| [| 1.; 0. |] |] in
   close "the return is the loss of everything" (-1.) steps.(0).return;
   close "and nothing is left" 0. steps.(0).value
@@ -158,6 +158,48 @@ let buy_and_hold_compounds tc =
          ~msg:"nothing is traded"
          (Array.for_all (fun z -> Float.abs z <= 1e-12) s.trades))
     steps
+;;
+
+(* The policy is told how far the value is below its highest so far. One
+   asset, all in: 1.1, then 0.55, then 0.66, with a cost of 1% of the value
+   for the first purchase. *)
+let test_drawdown_seen () =
+  let rises = [| [| 0.10 |]; [| -0.50 |]; [| 0.20 |]; [| 1.00 |] |] in
+  let seen = ref [] in
+  let policy ~history:_ ~holdings:_ ~drawdown =
+    seen := drawdown :: !seen;
+    [| 1. |]
+  in
+  let steps =
+    Backtest.run
+      ~cost:(fun trades -> 0.01 *. Float.abs trades.(0))
+      ~initial:[| 0. |]
+      ~policy
+      rises
+  in
+  close_arr "in weights" [| 0.; 0.; 0.5; 0.4 |] (Array.of_list (List.rev !seen));
+  close "the value" (1.09 *. 0.5 *. 1.2 *. 2.) steps.(3).value;
+  seen := [];
+  ignore
+    (Backtest.run_shares
+       ~cash:1000.
+       ~policy
+       [| [| 10. |]; [| 11. |]; [| 5.5 |]; [| 6.6 |]; [| 13.2 |] |]);
+  close_arr "in shares" [| 0.; 0.; 0.5; 0.4 |] (Array.of_list (List.rev !seen))
+;;
+
+(* At the limit less a cushion the risk aversion is the first one times the
+   limit over the cushion. *)
+let test_drawdown_aversion () =
+  let at ?least_cushion drawdown =
+    Risk.drawdown_aversion ?least_cushion ~limit:0.2 ~drawdown 5.
+  in
+  close "at a high" 5. (at 0.);
+  close "half of the limit" 10. (at 0.1);
+  close "three quarters" 20. (at 0.15);
+  close "at the limit" 500. (at 0.2);
+  close "past the limit" 500. (at 0.6);
+  close "a cushion of choice" 50. (at ~least_cushion:0.02 0.3)
 ;;
 
 (* Whole shares, cut towards zero: 5000 / 333 = 15.01, 3000 / 50 = 60,
@@ -231,7 +273,7 @@ let test_run_shares () =
     Backtest.run_shares
       ~fee:broker
       ~cash:10_000.
-      ~policy:(fun ~history:_ ~holdings:_ -> [| 0.4; 0.4 |])
+      ~policy:(fun ~history:_ ~holdings:_ ~drawdown:_ -> [| 0.4; 0.4 |])
       prices
   in
   Alcotest.(check int) "a step per period" 2 (Array.length steps);
@@ -273,7 +315,7 @@ let test_run_shares_holding () =
     Backtest.run_shares
       ~fee:broker
       ~cash:12_345.67
-      ~policy:(fun ~history ~holdings ->
+      ~policy:(fun ~history ~holdings ~drawdown:_ ->
         seen := (history, holdings) :: !seen;
         if Array.length history = 0 then [| 0.45; 0.5 |] else holdings)
       awkward
@@ -307,7 +349,7 @@ let test_run_shares_holding () =
 
 (* An account so large that a share is nothing is the backtest in weights. *)
 let test_run_shares_of_a_large_account () =
-  let policy ~history ~holdings:_ =
+  let policy ~history ~holdings:_ ~drawdown:_ =
     if Array.length history mod 2 = 0 then [| 0.3; 0.5 |] else [| 0.6; 0.1 |]
   in
   let returns =
@@ -331,7 +373,7 @@ let test_run_shares_ruin () =
   let steps =
     Backtest.run_shares
       ~cash:1000.
-      ~policy:(fun ~history:_ ~holdings:_ -> [| -1. |])
+      ~policy:(fun ~history:_ ~holdings:_ ~drawdown:_ -> [| -1. |])
       [| [| 100. |]; [| 250. |]; [| 100. |] |]
   in
   Alcotest.(check int) "the run ends" 1 (Array.length steps);
@@ -359,21 +401,29 @@ let test_inputs () =
   rejected "a policy that returns another length" (fun () ->
     Backtest.run
       ~initial:[| 0.5; 0.5 |]
-      ~policy:(fun ~history:_ ~holdings:_ -> [| 1. |])
+      ~policy:(fun ~history:_ ~holdings:_ ~drawdown:_ -> [| 1. |])
       returns);
   rejected "a policy that returns no number" (fun () ->
     Backtest.run
       ~initial:[| 0.5; 0.5 |]
-      ~policy:(fun ~history:_ ~holdings:_ -> [| Float.nan; 1. |])
+      ~policy:(fun ~history:_ ~holdings:_ ~drawdown:_ -> [| Float.nan; 1. |])
       returns);
   rejected "initial weights that are no numbers" (fun () ->
     Backtest.run
       ~initial:[| Float.nan; 0.5 |]
-      ~policy:(fun ~history:_ ~holdings:_ -> [| 0.5; 0.5 |])
+      ~policy:(fun ~history:_ ~holdings:_ ~drawdown:_ -> [| 0.5; 0.5 |])
       returns);
   rejected "a negative cost" (fun () ->
     Backtest.run ~cost:(fun _ -> -0.1) ~initial:[| 0.5; 0.5 |] ~policy:hold returns);
   rejected "a summary of nothing" (fun () -> Backtest.summary [||]);
+  let aversion ?least_cushion ?(limit = 0.2) ?(drawdown = 0.1) gamma () =
+    Risk.drawdown_aversion ?least_cushion ~limit ~drawdown gamma
+  in
+  rejected "no risk aversion for a drawdown" (aversion 0.);
+  rejected "a drawdown limit of zero" (aversion ~limit:0. 5.);
+  rejected "a drawdown limit of one" (aversion ~limit:1. 5.);
+  rejected "a drawdown below zero" (aversion ~drawdown:(-0.1) 5.);
+  rejected "a cushion of zero" (aversion ~least_cushion:0. 5.);
   let shares ?(value = 100.) ?(prices = [| 10.; 20. |]) w () =
     Shares.of_weights ~value ~prices w
   in
@@ -391,7 +441,7 @@ let test_inputs () =
   rejected "a negative fee" (run ~fee:(fun ~asset:_ ~value:_ -> -1.) prices);
   rejected
     "a policy with a weight too few, in shares"
-    (run ~policy:(fun ~history:_ ~holdings:_ -> [| 1. |]) prices)
+    (run ~policy:(fun ~history:_ ~holdings:_ ~drawdown:_ -> [| 1. |]) prices)
 ;;
 
 let () =
@@ -406,6 +456,8 @@ let () =
         ; case "partly invested" test_partly_invested
         ; case "no looking ahead" test_no_looking_ahead
         ; case "ruin" test_ruin
+        ; case "the drawdown the policy sees" test_drawdown_seen
+        ; case "risk aversion for a drawdown" test_drawdown_aversion
         ] )
     ; ( "in shares"
       , [ case "whole shares" test_shares

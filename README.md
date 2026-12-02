@@ -150,7 +150,7 @@ What it has:
   before the one it decides for.
 
 ```ocaml
-let policy ~history ~holdings =
+let policy ~history ~holdings ~drawdown:_ =
   (* Nothing to estimate from in the first periods: stay put. *)
   if Array.length history < 12 then holdings else
   let sigma = Estimate.shrink ~intensity:0.2 (Estimate.covariance history) in
@@ -164,6 +164,17 @@ let policy ~history ~holdings =
 
 let steps = Backtest.run ~initial ~policy returns
 let s = Backtest.summary ~periods_per_year:12. steps
+```
+
+The policy is also told the drawdown of its value. With
+`Risk.drawdown_aversion` the risk aversion grows as the drawdown nears a
+limit, and the portfolio moves into cash:
+
+```ocaml
+let policy ~history ~holdings ~drawdown =
+  let gamma = Risk.drawdown_aversion ~limit:0.15 ~drawdown 2. in
+  (* maximize the return less gamma times the variance, with cash allowed *)
+  ...
 ```
 
 An account holds whole shares and pays a fee for each order.

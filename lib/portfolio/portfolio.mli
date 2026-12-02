@@ -324,6 +324,34 @@ module Risk : sig
     (** Found by a one-dimensional search, to about ten digits. *)
     val evar : level:float -> float array -> float
   end
+
+  (** Drawdown control, as in Nystrup, Boyd, Lindström and Madsen (2019),
+      equation (6): the risk aversion to use at a [drawdown], so that the
+      portfolio takes less risk the closer its fall from its highest value
+      is to [limit]. It is [risk_aversion · limit / (limit − drawdown)]:
+      [risk_aversion] at a new high, twice that at half of the limit.
+
+      At the limit the risk aversion would be without bound. The cushion
+      [limit − drawdown] is therefore at least [least_cushion], by default a
+      hundredth of [limit], which gives at most 100 times [risk_aversion].
+
+      Use the result in an objective [μᵀw − γ wᵀΣw] with cash among the
+      choices, so that a higher [γ] moves the portfolio into cash. This
+      reacts to losses that happened. It does not see them coming, and a
+      fall in one period can pass the limit. Decide often: the control
+      weakens when the portfolio changes only now and then. Close to the
+      limit the portfolio holds little, so it climbs back slowly.
+
+      @raise Invalid_argument
+        if [risk_aversion] is not positive, [limit] is not between 0 and 1,
+        [drawdown] is not between 0 and 1, or [least_cushion] is not
+        positive or is more than [limit]. *)
+  val drawdown_aversion
+    :  ?least_cushion:float
+    -> limit:float
+    -> drawdown:float
+    -> float
+    -> float
 end
 
 (** Costs of trading and of holding. A trade vector [z] is the change in
@@ -957,6 +985,10 @@ module Backtest : sig
       the weights are what the returns made of them: a cost lowers the value
       and leaves the weights as they are.
 
+      The policy is also given the [drawdown]: how far the value is below
+      its highest so far, as a fraction of that. It is 0 at a new high.
+      {!Risk.drawdown_aversion} turns it into a risk aversion.
+
       One step per period, fewer if the value falls to zero, where the run ends;
       the return of that last step is -1 at the least, however much more the
       positions lost.
@@ -970,7 +1002,11 @@ module Backtest : sig
   val run
     :  ?cost:(float array -> float)
     -> initial:float array
-    -> policy:(history:float array array -> holdings:float array -> float array)
+    -> policy:
+         (history:float array array
+          -> holdings:float array
+          -> drawdown:float
+          -> float array)
     -> float array array
     -> step array
 
@@ -1017,7 +1053,11 @@ module Backtest : sig
   val run_shares
     :  ?fee:(asset:int -> value:float -> float)
     -> cash:float
-    -> policy:(history:float array array -> holdings:float array -> float array)
+    -> policy:
+         (history:float array array
+          -> holdings:float array
+          -> drawdown:float
+          -> float array)
     -> float array array
     -> account_step array
 

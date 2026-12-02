@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Changed: the policy of `Backtest.run` and `Backtest.run_shares` takes a
+  third argument, `~drawdown`: how far the value is below its highest so
+  far. Add `~drawdown:_` to a policy that does not use it.
+- `Risk.drawdown_aversion`: the risk aversion for a drawdown, so that the
+  portfolio takes less risk near a drawdown limit. It is equation (6) of
+  Nystrup, Boyd, Lindström and Madsen (2019).
 - `Estimate.iewma`: the iterated EWMA covariance of Engle (2002), as in
   Johansson, Ogut, Pelger, Schmelzer and Boyd (2023). The volatilities
   follow a short half-life and the correlations a long one.

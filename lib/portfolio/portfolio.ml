@@ -512,6 +512,18 @@ module Risk = struct
           (search (Float.log (spread *. 1e-6)) (Float.log (spread *. 1e6)) 200))
     ;;
   end
+
+  let drawdown_aversion ?least_cushion ~limit ~drawdown risk_aversion =
+    let name = "Risk.drawdown_aversion" in
+    if not (Float.is_finite risk_aversion && risk_aversion > 0.0)
+    then invalid "%s: risk aversion %g" name risk_aversion;
+    if not (limit > 0.0 && limit < 1.0) then invalid "%s: a limit of %g" name limit;
+    if not (drawdown >= 0.0 && drawdown <= 1.0)
+    then invalid "%s: a drawdown of %g" name drawdown;
+    let least = Option.value least_cushion ~default:(limit /. 100.0) in
+    if not (least > 0.0 && least <= limit) then invalid "%s: a cushion of %g" name least;
+    risk_aversion *. limit /. Float.max least (limit -. drawdown)
+  ;;
 end
 
 module Cost = struct
@@ -2073,12 +2085,16 @@ module Backtest = struct
               then invalid "Backtest.run: the return of asset %d in period %d is %g" i t r)
            row)
       returns;
-    let rec go t holdings value steps =
+    let rec go t holdings value peak steps =
       if t = periods || value <= 0.0
       then Array.of_list (List.rev steps)
       else (
+        let peak = Float.max peak value in
         let weights =
-          policy ~history:(Array.sub returns 0 t) ~holdings:(Array.copy holdings)
+          policy
+            ~history:(Array.sub returns 0 t)
+            ~holdings:(Array.copy holdings)
+            ~drawdown:(1.0 -. (value /. peak))
         in
         if Array.length weights <> assets
         then
@@ -2116,10 +2132,11 @@ module Backtest = struct
           (t + 1)
           drifted
           value
+          peak
           ({ weights; trades; cost = paid; return = Float.max (-1.0) earned; value }
            :: steps))
     in
-    go 0 (Array.copy initial) 1.0 []
+    go 0 (Array.copy initial) 1.0 1.0 []
   ;;
 
   type account_step =
@@ -2161,17 +2178,21 @@ module Backtest = struct
       Array.iteri (fun i s -> total := !total +. (float_of_int s *. price.(i))) shares;
       !total
     in
-    let rec go t shares money steps =
+    let rec go t shares money peak steps =
       let price = prices.(t) in
       let value = worth price shares money in
       if t = rows - 1 || value <= 0.0
       then Array.of_list (List.rev steps)
       else (
+        let peak = Float.max peak value in
         let holdings =
           Array.mapi (fun i s -> float_of_int s *. price.(i) /. value) shares
         in
         let weights =
-          policy ~history:(Array.sub returns 0 t) ~holdings:(Array.copy holdings)
+          policy
+            ~history:(Array.sub returns 0 t)
+            ~holdings:(Array.copy holdings)
+            ~drawdown:(1.0 -. (value /. peak))
         in
         if Array.length weights <> assets
         then
@@ -2215,9 +2236,10 @@ module Backtest = struct
           (t + 1)
           target
           money
+          peak
           ({ step; shares = target; orders; fees = !fees; cash = money } :: steps))
     in
-    go 0 (Array.make assets 0) cash []
+    go 0 (Array.make assets 0) cash cash []
   ;;
 
   type summary =

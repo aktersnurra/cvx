@@ -173,7 +173,7 @@ let backtest () =
       problem
   in
   let window = 12 in
-  let policy ~history ~holdings:held =
+  let policy ~history ~holdings:held ~drawdown:_ =
     let seen = Array.length history in
     if seen < window
     then held
@@ -213,7 +213,8 @@ let backtest () =
     (Backtest.run
        ~cost
        ~initial:cash
-       ~policy:(fun ~history:_ ~holdings:_ -> [| 1. /. 3.; 1. /. 3.; 1. /. 3. |])
+       ~policy:(fun ~history:_ ~holdings:_ ~drawdown:_ ->
+         [| 1. /. 3.; 1. /. 3.; 1. /. 3. |])
        history)
 ;;
 
