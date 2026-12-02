@@ -261,6 +261,253 @@ let test_tyler () =
     (Cvx.Psd.to_matrix (Estimate.tyler ~variances returns))
 ;;
 
+(* The estimators with shrinkage. The numbers are numpy's again: for Tyler
+   the iteration (8) and (9) of Chen, Wiesel and Hero (2011) and their
+   coefficient (13) with the matrix (14), for Student t the fixed point with
+   the scatter drawn to a multiple of the identity. Four periods for five
+   assets is a history that the estimators without shrinkage refuse. *)
+let four = Array.sub returns 0 4
+
+let tyler_03 =
+  [| [| 1.080246011350148e+00
+      ; 6.165806577996125e-01
+      ; 2.106951646008200e-01
+      ; -2.273062151474378e-01
+      ; -7.325030097013415e-01
+     |]
+   ; [| 6.165806577996125e-01
+      ; 1.048608177935889e+00
+      ; 5.554967979352708e-01
+      ; 1.365011771440968e-01
+      ; -4.441824838908991e-01
+     |]
+   ; [| 2.106951646008200e-01
+      ; 5.554967979352708e-01
+      ; 9.520937253926276e-01
+      ; 4.434822281726782e-01
+      ; 7.193682069340938e-03
+     |]
+   ; [| -2.273062151474378e-01
+      ; 1.365011771440968e-01
+      ; 4.434822281726782e-01
+      ; 8.029672033720899e-01
+      ; 4.033240326828639e-01
+     |]
+   ; [| -7.325030097013416e-01
+      ; -4.441824838908992e-01
+      ; 7.193682069340932e-03
+      ; 4.033240326828642e-01
+      ; 1.116084881949245e+00
+     |]
+  |]
+;;
+
+let tyler_03_four =
+  [| [| 6.461619080804697e-01
+      ; 5.558892789371750e-01
+      ; 3.783749221641926e-01
+      ; -4.824122284667701e-04
+      ; -4.151896971108682e-01
+     |]
+   ; [| 5.558892789371748e-01
+      ; 1.123153373568747e+00
+      ; 9.783922727965182e-01
+      ; 5.416898141089923e-01
+      ; -1.556963437523074e-01
+     |]
+   ; [| 3.783749221641926e-01
+      ; 9.783922727965184e-01
+      ; 1.357674106790285e+00
+      ; 8.974056990778885e-01
+      ; 2.042671471462180e-01
+     |]
+   ; [| -4.824122284667654e-04
+      ; 5.416898141089923e-01
+      ; 8.974056990778885e-01
+      ; 1.050145965230296e+00
+      ; 5.246532332924436e-01
+     |]
+   ; [| -4.151896971108682e-01
+      ; -1.556963437523074e-01
+      ; 2.042671471462181e-01
+      ; 5.246532332924437e-01
+      ; 8.228646463302013e-01
+     |]
+  |]
+;;
+
+let t_mean_03 =
+  [| 4.378393690294616e-04
+   ; 6.521346150177811e-04
+   ; 7.075700746015115e-04
+   ; 3.247271452419193e-04
+   ; -3.150792138249091e-04
+  |]
+;;
+
+let t_cov_03 =
+  [| [| 1.703064174487245e-04
+      ; 9.160637323962877e-05
+      ; 3.101840683236077e-05
+      ; -3.516011535267464e-05
+      ; -1.112576624817239e-04
+     |]
+   ; [| 9.160637323962877e-05
+      ; 1.735763341559833e-04
+      ; 8.813795999418117e-05
+      ; 2.669350935363012e-05
+      ; -6.769292772253336e-05
+     |]
+   ; [| 3.101840683236078e-05
+      ; 8.813795999418117e-05
+      ; 1.604125740441930e-04
+      ; 7.350066815568228e-05
+      ; 3.096585753853676e-06
+     |]
+   ; [| -3.516011535267464e-05
+      ; 2.669350935363012e-05
+      ; 7.350066815568228e-05
+      ; 1.408062913510870e-04
+      ; 6.387380934458198e-05
+     |]
+   ; [| -1.112576624817239e-04
+      ; -6.769292772253336e-05
+      ; 3.096585753853675e-06
+      ; 6.387380934458201e-05
+      ; 1.831344793809554e-04
+     |]
+  |]
+;;
+
+let t_mean_03_four =
+  [| 6.294404917270231e-03
+   ; 5.096282855611397e-03
+   ; 1.572366238817357e-03
+   ; -2.500065562119470e-03
+   ; -4.648782895055529e-03
+  |]
+;;
+
+let t_cov_03_four =
+  [| [| 1.110309717635164e-04
+      ; 9.575340257004489e-05
+      ; 6.160061486731629e-05
+      ; -6.863502324119954e-06
+      ; -7.942395880620052e-05
+     |]
+   ; [| 9.575340257004489e-05
+      ; 2.044795574703874e-04
+      ; 1.916625763280524e-04
+      ; 1.140783403233331e-04
+      ; -1.788952235029690e-05
+     |]
+   ; [| 6.160061486731630e-05
+      ; 1.916625763280524e-04
+      ; 2.722028709477125e-04
+      ; 1.960465389075207e-04
+      ; 5.869176769311562e-05
+     |]
+   ; [| -6.863502324119954e-06
+      ; 1.140783403233331e-04
+      ; 1.960465389075207e-04
+      ; 2.221333387167646e-04
+      ; 1.195285111902121e-04
+     |]
+   ; [| -7.942395880620052e-05
+      ; -1.788952235029691e-05
+      ; 5.869176769311562e-05
+      ; 1.195285111902122e-04
+      ; 1.619053629283454e-04
+     |]
+  |]
+;;
+
+let identity =
+  Array.init assets (fun i -> Array.init assets (fun j -> if i = j then 1.0 else 0.0))
+;;
+
+let test_shrunk_tyler () =
+  let shape ?shrinkage r = Cvx.Psd.to_matrix (Estimate.tyler ?shrinkage r) in
+  close_mat 1e-8 "numpy" tyler_03 (shape ~shrinkage:0.3 returns);
+  close_mat
+    1e-8
+    "numpy, fewer periods than assets"
+    tyler_03_four
+    (shape ~shrinkage:0.3 four);
+  close_mat 1e-12 "none" (shape returns) (shape ~shrinkage:0.0 returns);
+  close_mat 1e-9 "all" identity (shape ~shrinkage:1.0 returns);
+  (* The scale is put on after the shrinkage. *)
+  let variances = [| 1e-4; 2e-4; 3e-4; 4e-4; 5e-4 |] in
+  let kappa =
+    Array.fold_left ( +. ) 0.0 (Array.mapi (fun i v -> v /. tyler_03.(i).(i)) variances)
+    /. float_of_int assets
+  in
+  close_mat
+    1e-11
+    "scaled"
+    (Array.map (Array.map (fun v -> v *. kappa)) tyler_03)
+    (Cvx.Psd.to_matrix (Estimate.tyler ~shrinkage:0.3 ~variances returns))
+;;
+
+let test_tyler_shrinkage () =
+  let close = Alcotest.(check (float 1e-10)) in
+  close "numpy" 0.06185278992175879 (Estimate.tyler_shrinkage returns);
+  close
+    "numpy, fewer periods than assets"
+    0.3993065940389419
+    (Estimate.tyler_shrinkage four);
+  (* Directions that are spread evenly leave nothing to estimate: all of the
+     weight goes to the identity. *)
+  let axes =
+    Array.init (2 * assets) (fun t ->
+      Array.init assets (fun i ->
+        if i = t / 2 then if t mod 2 = 0 then 1.0 else -1.0 else 0.0))
+  in
+  close
+    "even directions"
+    1.0
+    (Estimate.tyler_shrinkage ~center:(Array.make assets 0.0) axes)
+;;
+
+let test_shrunk_student_t () =
+  let mean, covariance = Estimate.student_t ~shrinkage:0.3 returns in
+  close_arr 1e-10 "mean" t_mean_03 mean;
+  close_mat 1e-11 "covariance" t_cov_03 (Cvx.Psd.to_matrix covariance);
+  let mean, covariance = Estimate.student_t ~shrinkage:0.3 four in
+  close_arr 1e-10 "mean, fewer periods than assets" t_mean_03_four mean;
+  close_mat
+    1e-11
+    "covariance, fewer periods than assets"
+    t_cov_03_four
+    (Cvx.Psd.to_matrix covariance);
+  let plain = Cvx.Psd.to_matrix (snd (Estimate.student_t returns)) in
+  close_mat
+    1e-14
+    "none"
+    plain
+    (Cvx.Psd.to_matrix (snd (Estimate.student_t ~shrinkage:0.0 returns)));
+  (* With all of the weight on it, the covariance is the mean of the sample
+     variances on the diagonal. *)
+  let even = Estimate.mean returns in
+  let level =
+    Array.fold_left
+      (fun acc row ->
+         acc
+         +. Array.fold_left
+              ( +. )
+              0.0
+              (Array.mapi (fun i v -> (v -. even.(i)) ** 2.0) row))
+      0.0
+      returns
+    /. float_of_int (periods * assets)
+  in
+  close_mat
+    1e-14
+    "all"
+    (Array.map (Array.map (fun v -> v *. level)) identity)
+    (Cvx.Psd.to_matrix (snd (Estimate.student_t ~shrinkage:1.0 returns)))
+;;
+
 let factors =
   Array.init periods (fun t ->
     let t = float_of_int t in
@@ -373,6 +620,12 @@ let test_inputs () =
     Estimate.tyler ~center:[| 0.0 |] returns);
   rejected "Tyler: a variance that is not positive" (fun () ->
     Estimate.tyler ~variances:[| 1.0; 1.0; 0.0; 1.0; 1.0 |] returns);
+  rejected "t: shrinkage above one" (fun () -> Estimate.student_t ~shrinkage:1.5 returns);
+  rejected "t: shrinkage below zero" (fun () ->
+    Estimate.student_t ~shrinkage:(-0.1) returns);
+  rejected "Tyler: shrinkage above one" (fun () -> Estimate.tyler ~shrinkage:1.5 returns);
+  rejected "Tyler: shrinkage that is no number" (fun () ->
+    Estimate.tyler ~shrinkage:Float.nan returns);
   rejected "macroeconomic: periods differ" (fun () ->
     Estimate.macroeconomic_factor_model ~factors:(Array.sub factors 0 10) returns);
   rejected "macroeconomic: a factor repeated" (fun () ->
@@ -396,6 +649,9 @@ let () =
         ; case "Student t" test_student_t
         ; case "outliers" test_outliers
         ; case "Tyler" test_tyler
+        ; case "Tyler with shrinkage" test_shrunk_tyler
+        ; case "Tyler's shrinkage" test_tyler_shrinkage
+        ; case "Student t with shrinkage" test_shrunk_student_t
         ] )
     ; ( "factor models"
       , [ case "macroeconomic" test_macroeconomic; case "fundamental" test_fundamental ] )

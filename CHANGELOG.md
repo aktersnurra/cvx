@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- `Estimate.tyler` and `Estimate.student_t` take `~shrinkage`, from 0 to 1.
+  With it they accept a history with fewer periods than assets. For Tyler
+  it is the estimator of Chen, Wiesel and Hero (2011), and
+  `Estimate.tyler_shrinkage` gives their value for the coefficient. For
+  Student t the covariance is drawn to the mean of the sample variances on
+  the diagonal.
+
 ## 0.1.0 - 2026-12-02
 
 ### cvx-allocation, formerly cvx-portfolio

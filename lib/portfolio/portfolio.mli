@@ -670,11 +670,25 @@ module Estimate : sig
       The covariance is [nu / (nu − 2)] times the scatter matrix of the
       distribution.
 
+      [shrinkage], from 0 to 1 and 0 unless given, draws the covariance
+      towards the mean of the sample variances on the diagonal, as {!shrink}
+      does for a sample covariance. The scatter is then
+      [(1 − shrinkage) S + shrinkage · level · I] at each step, for [S] the
+      weighted scatter of the periods. This is the estimate of largest
+      likelihood under a penalty on a scatter far from [level · I]. It exists
+      for any number of periods from two on: use it when there are few
+      periods for the assets. There is no rule here for the best value.
+
       @raise Invalid_argument
-        if [nu] is not more than 2, there are fewer than two periods more than
-        assets, or some returns are combinations of the others.
+        if [nu] is not more than 2, [shrinkage] is not from 0 to 1, or,
+        without shrinkage, there are fewer than two periods more than assets
+        or some returns are combinations of the others.
       @raise Failure if the iteration does not settle. *)
-  val student_t : ?nu:float -> float array array -> float array * Psd.t
+  val student_t
+    :  ?nu:float
+    -> ?shrinkage:float
+    -> float array array
+    -> float array * Psd.t
 
   (** Tyler's estimate of the shape of the covariance (Palomar 3.5.3): only
       the direction of each period's returns from [center] counts, not the
@@ -686,12 +700,31 @@ module Estimate : sig
       trust: then it is scaled by the mean of [variance / diagonal], Palomar's
       rule.
 
+      [shrinkage], from 0 to 1 and 0 unless given, draws the shape towards the
+      identity: the estimator of Chen, Wiesel and Hero (2011), which exists
+      for any number of periods. {!tyler_shrinkage} gives their value for it.
+      The scale is put on after the shrinkage.
+
       @raise Invalid_argument
-        if a length disagrees, a variance is not positive, there are not more
-        periods away from the center than assets, or some returns are
-        combinations of the others.
+        if a length disagrees, a variance is not positive, [shrinkage] is not
+        from 0 to 1, or, without shrinkage, there are not more periods away
+        from the center than assets or some returns are combinations of the
+        others.
       @raise Failure if the iteration does not settle. *)
-  val tyler : ?center:float array -> ?variances:float array -> float array array -> Psd.t
+  val tyler
+    :  ?center:float array
+    -> ?variances:float array
+    -> ?shrinkage:float
+    -> float array array
+    -> Psd.t
+
+  (** The shrinkage for {!tyler} that Chen, Wiesel and Hero (2011) derive
+      for the least expected error, their (13): near 0 with many periods for
+      the assets, near 1 with few. Give the same [center] to both.
+
+      @raise Invalid_argument
+        if the center has another length or every period is at the center. *)
+  val tyler_shrinkage : ?center:float array -> float array array -> float
 
   (** [risk_aversion · Σ · market]: the expected returns under which the market
       portfolio is the best one for an investor who maximizes

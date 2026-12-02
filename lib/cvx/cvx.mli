@@ -306,8 +306,9 @@ type error =
           solver gives no certificate. *)
   | Unbounded
   | Iteration_limit
-  (** The solver stopped before meeting its tolerances. OSQP and SCS report
-          this for every result they mark inaccurate. *)
+  (** The solver stopped before meeting its tolerances, at its iteration
+          limit or earlier. OSQP and SCS report this for every result they
+          mark inaccurate, and Clarabel for the ones it calls almost solved. *)
   | Solver_failed of string
 
 val error_to_string : error -> string

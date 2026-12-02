@@ -132,7 +132,9 @@ What it has:
   outlier can ruin a sample covariance. `Estimate.student_t` gives a mean
   and a covariance that an outlier moves little. `Estimate.tyler` gives the
   shape of the covariance for any tails. `Estimate.spatial_median` is a
-  robust mean.
+  robust mean. Both take `~shrinkage`, for a history with fewer periods
+  than assets. `Estimate.tyler_shrinkage` gives the value of Chen, Wiesel
+  and Hero for Tyler's estimate.
 - **Factor models by regression:** `Estimate.macroeconomic_factor_model`
   uses factors that you observe. `Estimate.fundamental_factor_model` uses
   loadings that you supply, such as industries.
@@ -200,6 +202,9 @@ with them:
 - A solver that cannot reach the tolerance returns `Error Iteration_limit`
   instead of an inaccurate answer. A trading loop should handle it, by
   keeping the previous holdings or solving again with looser settings.
+  It does happen: on least CVaR with 279 stocks and 500 scenarios, Clarabel
+  stopped a little short of its default tolerance of 1e-8 on 10 of 131
+  problems, with residuals near 4e-8.
 - Use SCS or Clarabel for the linear programs, least CVaR and least
   drawdown. At real sizes (500 scenarios, 50 to 100 assets) they take a
   tenth of a second to a second. OSQP does not converge on them at the

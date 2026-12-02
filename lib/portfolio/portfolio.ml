@@ -1340,12 +1340,18 @@ module Estimate = struct
       assets
   ;;
 
-  let student_t ?(nu = 4.0) r =
+  let share name shrinkage =
+    if not (shrinkage >= 0.0 && shrinkage <= 1.0)
+    then invalid "Estimate.%s: a shrinkage of %g, it is from 0 to 1" name shrinkage
+  ;;
+
+  let student_t ?(nu = 4.0) ?(shrinkage = 0.0) r =
     let name = "student_t" in
     let periods, assets = checked name ~least:2 r in
     if not (Float.is_finite nu && nu > 2.0)
     then invalid "Estimate.%s: %g degrees of freedom, more than 2 are needed" name nu;
-    if periods < assets + 2
+    share name shrinkage;
+    if shrinkage = 0.0 && periods < assets + 2
     then
       invalid
         "Estimate.%s: %d periods for %d assets, at least %d are needed"
@@ -1364,16 +1370,42 @@ module Estimate = struct
       Array.map (fun row -> (nu +. n) /. (nu +. distance lower row)) x
     in
     let start = weighted_mean (Array.make periods (1.0 /. t)) r assets in
-    let scatter0 =
+    let sample =
       Array.map (Array.map (fun v -> v /. t)) (products (centered r start) assets)
     in
+    (* The scatter is drawn to this on the diagonal: as a covariance, the
+       mean of the sample variances. *)
+    let level =
+      let trace = ref 0.0 in
+      Array.iteri (fun i row -> trace := !trace +. row.(i)) sample;
+      !trace /. n *. (nu -. 2.0) /. nu
+    in
+    let shrunk scatter =
+      if shrinkage = 0.0
+      then scatter
+      else
+        Array.mapi
+          (fun i row ->
+             Array.mapi
+               (fun j v ->
+                  ((1.0 -. shrinkage) *. v) +. if i = j then shrinkage *. level else 0.0)
+               row)
+          scatter
+    in
+    let scatter0 = shrunk sample in
     (* Palomar (3.8): the mean with the weights of the last mean and scatter,
        then the scatter with the weights of the new mean and the last
        scatter. The scatter is divided by the sum of the weights where the
        book has the number of periods. The fixed point is the same, since
        the weights there have mean one (multiply (3.6) by the inverse of
        the scatter and take the trace), and it is reached in tens of steps
-       where the other takes hundreds. *)
+       where the other takes hundreds.
+
+       With shrinkage the scatter is [(1 - rho) S + rho level I], for [S] the
+       weighted scatter of the book, divided by the number of periods: the
+       weights no longer have mean one. It is where the likelihood with the
+       penalty [rho / (1 - rho) (log det Sigma + level tr (inverse Sigma))]
+       per period is stationary. *)
     let rec go mean scatter count =
       if count > steps then unsettled name;
       let lower = factor name scatter in
@@ -1382,8 +1414,10 @@ module Estimate = struct
       let mean' = weighted_mean (Array.map (fun v -> v /. total) w) r assets in
       let x = centered r mean' in
       let w = weights lower x in
-      let total = Array.fold_left ( +. ) 0.0 w in
-      let scatter' = scaled_products (Array.map (fun v -> v /. total) w) x assets in
+      let total = if shrinkage = 0.0 then Array.fold_left ( +. ) 0.0 w else t in
+      let scatter' =
+        shrunk (scaled_products (Array.map (fun v -> v /. total) w) x assets)
+      in
       let size = largest_diagonal scatter' in
       let moved = ref 0.0 in
       Array.iteri (fun i v -> moved := Float.max !moved (Float.abs (v -. mean.(i)))) mean';
@@ -1398,9 +1432,9 @@ module Estimate = struct
     mean, Psd.of_matrix (Array.map (Array.map (fun v -> v *. to_covariance)) scatter)
   ;;
 
-  let tyler ?center ?variances r =
-    let name = "tyler" in
-    let _, assets = checked name ~least:1 r in
+  (* The periods' returns from the center, without those at it: an
+     observation at the center has no direction. *)
+  let directions name ?center r assets =
     let center =
       match center with
       | Some c ->
@@ -1408,6 +1442,14 @@ module Estimate = struct
         c
       | None -> spatial_median r
     in
+    Array.of_list
+      (List.filter (Array.exists (fun v -> v <> 0.0)) (Array.to_list (centered r center)))
+  ;;
+
+  let tyler ?center ?variances ?(shrinkage = 0.0) r =
+    let name = "tyler" in
+    let _, assets = checked name ~least:1 r in
+    share name shrinkage;
     Option.iter
       (fun v ->
          vector name "the variances" assets v;
@@ -1416,15 +1458,9 @@ module Estimate = struct
               if not (x > 0.0) then invalid "Estimate.%s: variance %d is %g" name i x)
            v)
       variances;
-    (* An observation at the center has no direction. *)
-    let x =
-      Array.of_list
-        (List.filter
-           (Array.exists (fun v -> v <> 0.0))
-           (Array.to_list (centered r center)))
-    in
+    let x = directions name ?center r assets in
     let periods = Array.length x in
-    if periods <= assets
+    if shrinkage = 0.0 && periods <= assets
     then
       invalid
         "Estimate.%s: %d periods away from the center for %d assets, more than %d \
@@ -1434,6 +1470,8 @@ module Estimate = struct
         assets
         assets;
     let n = float_of_int assets in
+    (* With shrinkage this is (8) and (9) of Chen, Wiesel and Hero (2011). *)
+    let kept = (1.0 -. shrinkage) *. n /. Float.max 1.0 (float_of_int periods) in
     let rec go shape count =
       if count > steps then unsettled name;
       let lower =
@@ -1443,6 +1481,14 @@ module Estimate = struct
       in
       let w = Array.map (fun row -> 1.0 /. distance lower row) x in
       let next = scaled_products w x assets in
+      if shrinkage > 0.0
+      then
+        Array.iteri
+          (fun i row ->
+             Array.iteri
+               (fun j v -> row.(j) <- ((kept *. v) +. if i = j then shrinkage else 0.0))
+               row)
+          next;
       let trace = ref 0.0 in
       Array.iteri (fun i row -> trace := !trace +. row.(i)) next;
       let next = Array.map (Array.map (fun v -> v *. n /. !trace)) next in
@@ -1461,6 +1507,35 @@ module Estimate = struct
         Array.fold_left ( +. ) 0.0 (Array.mapi (fun i x -> x /. shape.(i).(i)) v) /. n
     in
     Psd.of_matrix (Array.map (Array.map (fun v -> v *. scale)) shape)
+  ;;
+
+  (* (13) of Chen, Wiesel and Hero (2011), with their (14) for the matrix:
+     the covariance of the directions, of trace [assets]. It is 1 when the
+     trace of its square is [assets], the least there is, and less above. *)
+  let tyler_shrinkage ?center r =
+    let name = "tyler_shrinkage" in
+    let _, assets = checked name ~least:1 r in
+    let x = directions name ?center r assets in
+    let periods = Array.length x in
+    if periods = 0 then invalid "Estimate.%s: every period is at the center" name;
+    let p = float_of_int assets
+    and n = float_of_int periods in
+    let unit =
+      Array.map
+        (fun row ->
+           let length = Float.sqrt (inner row row) in
+           Array.map (fun v -> v /. length) row)
+        x
+    in
+    let squares = ref 0.0 in
+    Array.iter
+      (Array.iter (fun v -> squares := !squares +. (v *. p /. n *. (v *. p /. n))))
+      (products unit assets);
+    ((p *. p) +. ((1.0 -. (2.0 /. p)) *. !squares))
+    /. ((p *. p)
+        -. (n *. p)
+        -. (2.0 *. n)
+        +. ((n +. 1.0 +. (2.0 *. (n -. 1.0) /. p)) *. !squares))
   ;;
 
   (* [rows] rows of [columns] finite numbers. *)
