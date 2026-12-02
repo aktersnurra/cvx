@@ -59,6 +59,378 @@ let test_weighted () =
     (Cvx.Psd.to_matrix (Estimate.ewma_covariance ~halflife:2. returns))
 ;;
 
+(* Sixty periods of five assets with two large moves, which the clip cuts. *)
+let wavy =
+  Array.init 60 (fun t ->
+    let t = float_of_int t in
+    let row =
+      Array.init 5 (fun i ->
+        let i = float_of_int i in
+        (0.01 *. Float.sin ((1.3 *. t) +. (0.7 *. i)))
+        +. (0.004 *. Float.cos (0.31 *. t *. (i +. 1.0)))
+        +. (0.002 *. Float.sin ((0.05 *. t *. t) +. i)))
+    in
+    if t = 7.
+    then Array.map (( *. ) 8.) row
+    else if t = 23.
+    then Array.map (( *. ) (-6.)) row
+    else row)
+;;
+
+let close_mat13 = Alcotest.(check (array (array (float 1e-13))))
+
+(* The expected numbers are numpy's, from section 2.5 of Johansson, Ogut,
+   Pelger, Schmelzer and Boyd (2023) written out:
+
+     beta = 0.5 ** (1 / hvol); var = 0; n = 0; rows = []
+     for k, row in enumerate(r):
+         if k > 0: rows.append(np.clip(row / np.sqrt(var / n), -clip, clip))
+         var = beta * var + row * row; n = beta * n + 1
+     sigma = np.sqrt(var / n)
+     R = the EWMA (2.1) of np.outer(x, x) over rows, with half-life hcor
+     d = np.sqrt(np.diag(R)); sigma[:, None] * (R / np.outer(d, d)) * sigma
+
+   The EWMA code agrees with the authors' package cvxcovariance to 5e-16
+   when the package's order of the steps is used. *)
+let test_iewma () =
+  let iewma ?clip v c r =
+    Cvx.Psd.to_matrix
+      (Estimate.iewma ?clip ~volatility_halflife:v ~correlation_halflife:c r)
+  in
+  close_mat13
+    "half-lives 5 and 20"
+    [| [| 6.661157468051183e-05
+        ; 4.373949973684769e-05
+        ; 1.599074420905500e-05
+        ; -2.259096240714854e-05
+        ; -6.281717496534932e-05
+       |]
+     ; [| 4.373949973684769e-05
+        ; 6.719424362238350e-05
+        ; 4.308015222449826e-05
+        ; 1.459253587129364e-06
+        ; -3.062842062369152e-05
+       |]
+     ; [| 1.599074420905500e-05
+        ; 4.308015222449827e-05
+        ; 4.926723089273095e-05
+        ; 1.723038441454347e-05
+        ; 3.877703063013301e-06
+       |]
+     ; [| -2.259096240714854e-05
+        ; 1.459253587129364e-06
+        ; 1.723038441454347e-05
+        ; 2.985318213932252e-05
+        ; 3.865489068584501e-05
+       |]
+     ; [| -6.281717496534933e-05
+        ; -3.062842062369152e-05
+        ; 3.877703063013301e-06
+        ; 3.865489068584501e-05
+        ; 8.690921225229777e-05
+       |]
+    |]
+    (iewma 5. 20. wavy);
+  close_mat13
+    "without the clip"
+    [| [| 6.661157468051183e-05
+        ; 4.017922614537411e-05
+        ; 1.308289464574690e-05
+        ; -1.886205524581771e-05
+        ; -6.217297463563622e-05
+       |]
+     ; [| 4.017922614537412e-05
+        ; 6.719424362238350e-05
+        ; 4.471382367698195e-05
+        ; 1.309859258129330e-05
+        ; -2.304167631340868e-05
+       |]
+     ; [| 1.308289464574690e-05
+        ; 4.471382367698196e-05
+        ; 4.926723089273096e-05
+        ; 2.265091083825034e-05
+        ; 9.379584221510451e-06
+       |]
+     ; [| -1.886205524581771e-05
+        ; 1.309859258129330e-05
+        ; 2.265091083825034e-05
+        ; 2.985318213932252e-05
+        ; 3.609624894234244e-05
+       |]
+     ; [| -6.217297463563622e-05
+        ; -2.304167631340868e-05
+        ; 9.379584221510449e-06
+        ; 3.609624894234244e-05
+        ; 8.690921225229777e-05
+       |]
+    |]
+    (iewma ~clip:Float.infinity 5. 20. wavy);
+  close_mat13
+    "the first twelve periods, half-lives 3 and 6"
+    [| [| 9.004242235891106e-05
+        ; -3.672048897649570e-05
+        ; -6.331680906668138e-05
+        ; -1.910082617669499e-04
+        ; -1.443173942833917e-04
+       |]
+     ; [| -3.672048897649570e-05
+        ; 2.659400831536010e-04
+        ; 2.667069184331527e-04
+        ; 4.778462270166390e-04
+        ; 1.764318064016739e-04
+       |]
+     ; [| -6.331680906668138e-05
+        ; 2.667069184331527e-04
+        ; 2.933601014887977e-04
+        ; 5.603176961980633e-04
+        ; 2.312189328486414e-04
+       |]
+     ; [| -1.910082617669499e-04
+        ; 4.778462270166389e-04
+        ; 5.603176961980633e-04
+        ; 1.195115164311867e-03
+        ; 5.615796416711127e-04
+       |]
+     ; [| -1.443173942833917e-04
+        ; 1.764318064016739e-04
+        ; 2.312189328486414e-04
+        ; 5.615796416711126e-04
+        ; 3.274288661529508e-04
+       |]
+    |]
+    (iewma 3. 6. (Array.sub wavy 0 12))
+;;
+
+(* The variances are the volatility estimates alone: the weighted mean of the
+   squared returns of each asset. And new units for an asset rescale its row
+   and column, since the standardized returns do not see the units. *)
+let test_iewma_structure () =
+  let iewma r =
+    Cvx.Psd.to_matrix (Estimate.iewma ~volatility_halflife:5. ~correlation_halflife:20. r)
+  in
+  let base = iewma wavy in
+  let decay = Float.pow 0.5 (1. /. 5.) in
+  Array.iteri
+    (fun i row ->
+       let sum = ref 0.
+       and weight = ref 0. in
+       Array.iter
+         (fun r ->
+            sum := (decay *. !sum) +. (r.(i) *. r.(i));
+            weight := (decay *. !weight) +. 1.)
+         wavy;
+       Alcotest.(check (float 1e-15))
+         (Printf.sprintf "variance of asset %d" i)
+         (!sum /. !weight)
+         row.(i))
+    base;
+  (* An asset with no volatility yet has no standardized return yet. *)
+  let late =
+    Array.mapi (fun t row -> if t = 0 then [| row.(0); 0.; row.(2) |] else row) returns
+  in
+  let m =
+    Cvx.Psd.to_matrix
+      (Estimate.iewma
+         ~clip:Float.infinity
+         ~volatility_halflife:5.
+         ~correlation_halflife:20.
+         late)
+  in
+  Alcotest.(check bool)
+    "a first return of zero"
+    true
+    (Array.for_all (Array.for_all Float.is_finite) m);
+  let units = [| 1.; 100.; 0.5; 3.; 0.01 |] in
+  let scaled = iewma (Array.map (Array.mapi (fun i v -> units.(i) *. v)) wavy) in
+  Array.iteri
+    (fun i row ->
+       Array.iteri
+         (fun j v ->
+            let expected = units.(i) *. units.(j) *. v in
+            Alcotest.(check (float (1e-12 *. Float.abs expected)))
+              (Printf.sprintf "entry %d %d in new units" i j)
+              expected
+              scaled.(i).(j))
+         row)
+    base
+;;
+
+(* Three iterated EWMAs with different half-lives predict periods 40 to 45
+   of [wavy], each from the periods before. The expected numbers are from
+   problem (3.3) of Johansson, Ogut, Pelger, Schmelzer and Boyd (2023) in
+   CVXPY, with numpy for the factors:
+
+     L[j][k] = np.linalg.cholesky(np.linalg.inv(iewma(r[:40 + j], *pairs[k])))
+     Lc = sum(pi[k] * L[j][k]);  x = r[40 + j]
+     maximize mean_j (sum(log(diag(Lc))) - sum_squares(Lc.T @ x) / 2
+                      - 5 / 2 * log(2 pi))
+     subject to pi >= 0, sum(pi) == 1 *)
+let predictions =
+  Array.init 6 (fun j ->
+    let seen = Array.sub wavy 0 (40 + j) in
+    ( Array.map
+        (fun (v, c) ->
+           Combination.whitener
+             (Estimate.iewma ~volatility_halflife:v ~correlation_halflife:c seen))
+        [| 3., 6.; 5., 20.; 10., 40. |]
+    , wavy.(40 + j) ))
+;;
+
+let mean_log_likelihood whiteners =
+  let total = ref 0. in
+  Array.iteri
+    (fun j (_, r) -> total := !total +. Combination.log_likelihood (whiteners j) r)
+    predictions;
+  !total /. 6.
+;;
+
+let test_combination () =
+  let close8 = Alcotest.(check (float 1e-8)) in
+  close8
+    "log-likelihood of one prediction"
+    1.965639539174e+01
+    (Combination.log_likelihood (fst predictions.(0)).(0) wavy.(40));
+  List.iteri
+    (fun k expected ->
+       close8
+         (Printf.sprintf "predictor %d alone" k)
+         expected
+         (mean_log_likelihood (fun j -> (fst predictions.(j)).(k))))
+    [ 2.060559725476e+01; 2.043123224383e+01; 1.995941994050e+01 ];
+  close_mat13
+    "the combination at given weights"
+    [| [| 6.726695423970347e-05
+        ; 4.000210349039015e-05
+        ; 1.341185121003888e-05
+        ; -1.703295858537050e-05
+        ; -5.118405814679691e-05
+       |]
+     ; [| 4.000210349039022e-05
+        ; 6.206401686145897e-05
+        ; 4.786824387705048e-05
+        ; 2.064463858328541e-05
+        ; -2.308560251679035e-05
+       |]
+     ; [| 1.341185121003895e-05
+        ; 4.786824387705052e-05
+        ; 5.674187208670968e-05
+        ; 3.740040035441067e-05
+        ; -4.341747112354454e-08
+       |]
+     ; [| -1.703295858537044e-05
+        ; 2.064463858328547e-05
+        ; 3.740040035441072e-05
+        ; 4.325436062688954e-05
+        ; 2.705607693519868e-05
+       |]
+     ; [| -5.118405814679689e-05
+        ; -2.308560251679029e-05
+        ; -4.341747112347345e-08
+        ; 2.705607693519873e-05
+        ; 5.514420618581996e-05
+       |]
+    |]
+    (Cvx.Psd.to_matrix (Combination.covariance [| 0.2; 0.5; 0.3 |] (fst predictions.(5))));
+  let c = Combination.weights predictions in
+  List.iter
+    (fun (name, solver) ->
+       match Cvx.solve (Cvx.compile ~solver c.problem) with
+       | Error e -> Alcotest.failf "%s: %s" name (Cvx.error_to_string e)
+       | Ok sol ->
+         let pi = c.weights sol in
+         Alcotest.(check (array (float 1e-4)))
+           (name ^ ", weights")
+           [| 8.396959229342e-01; 3.141587698531e-02; 1.288882000805e-01 |]
+           pi;
+         Alcotest.(check (float 1e-6))
+           (name ^ ", mean log-likelihood")
+           2.062303315597e+01
+           (Cvx.Solution.objective sol);
+         Alcotest.(check (float 1e-6))
+           (name ^ ", the objective is that of the combination")
+           (mean_log_likelihood (fun j ->
+              Combination.whitener (Combination.covariance pi (fst predictions.(j)))))
+           (Cvx.Solution.objective sol))
+    [ ( "SCS"
+      , Cvx_scs.solver
+          ~settings:{ Cvx_scs.default_settings with eps_abs = 1e-9; eps_rel = 1e-9 }
+          () )
+    ]
+;;
+
+(* A predictor next to itself with a hundred times the variance, and with a
+   hundredth: the weights can only change the scale, and a scale to one
+   side needs a negative weight. The weights stay in the simplex, and the
+   objective is what they give. *)
+let test_combination_at_the_edge () =
+  let scs =
+    Cvx_scs.solver
+      ~settings:{ Cvx_scs.default_settings with eps_abs = 1e-9; eps_rel = 1e-9 }
+      ()
+  in
+  let edges =
+    List.map
+      (fun factor ->
+         let periods =
+           Array.init 6 (fun j ->
+             let sigma =
+               Estimate.iewma
+                 ~volatility_halflife:3.
+                 ~correlation_halflife:6.
+                 (Array.sub wavy 0 (40 + j))
+             in
+             let scaled =
+               Cvx.Psd.of_matrix
+                 (Array.map (Array.map (( *. ) factor)) (Cvx.Psd.to_matrix sigma))
+             in
+             [| Combination.whitener sigma; Combination.whitener scaled |], wavy.(40 + j))
+         in
+         let c = Combination.weights periods in
+         match Cvx.solve (Cvx.compile ~solver:scs c.problem) with
+         | Error e -> Alcotest.failf "%s" (Cvx.error_to_string e)
+         | Ok sol ->
+           let pi = c.weights sol in
+           let total = ref 0. in
+           Array.iter
+             (fun (whiteners, r) ->
+                total
+                := !total
+                   +. Combination.log_likelihood
+                        (Combination.whitener (Combination.covariance pi whiteners))
+                        r)
+             periods;
+           Alcotest.(check (float 1e-5))
+             (Printf.sprintf "factor %g, the objective is that of the weights" factor)
+             (!total /. 6.)
+             (Cvx.Solution.objective sol);
+           pi.(1) < 1e-6)
+      [ 100.; 0.01 ]
+  in
+  Alcotest.(check bool)
+    "one of the two is left out"
+    true
+    (List.exists Fun.id edges && not (List.for_all Fun.id edges))
+;;
+
+(* One predictor is the combination, and its whitener gives it back. *)
+let test_combination_of_one () =
+  let sigma = Estimate.iewma ~volatility_halflife:5. ~correlation_halflife:20. wavy in
+  let m = Cvx.Psd.to_matrix sigma in
+  let back =
+    Cvx.Psd.to_matrix (Combination.covariance [| 1. |] [| Combination.whitener sigma |])
+  in
+  Array.iteri
+    (fun i row ->
+       Array.iteri
+         (fun j v ->
+            Alcotest.(check (float (1e-10 *. Float.abs m.(i).(i))))
+              (Printf.sprintf "entry %d %d" i j)
+              v
+              back.(i).(j))
+         row)
+    m
+;;
+
 (* 0.7 c + 0.3 (tr c / 3) I. *)
 let test_shrink () =
   let c = Estimate.covariance returns in
@@ -479,6 +851,31 @@ let test_inputs () =
     Estimate.covariance [| [| 0.1; 0.2 |]; [| 0.1 |] |]);
   rejected "a return that is not a number" (fun () ->
     Estimate.mean [| [| Float.nan |]; [| 0.1 |] |]);
+  let iewma ?clip ?(v = 5.) ?(c = 20.) r () =
+    Estimate.iewma ?clip ~volatility_halflife:v ~correlation_halflife:c r
+  in
+  rejected "one period for an iterated EWMA" (iewma [| [| 0.1; 0.2 |] |]);
+  rejected "no volatility half-life" (iewma ~v:0. returns);
+  rejected "no correlation half-life" (iewma ~c:0. returns);
+  rejected "a clip below zero" (iewma ~clip:(-1.) returns);
+  rejected
+    "an asset that never moves"
+    (iewma [| [| 0.1; 0. |]; [| -0.2; 0. |]; [| 0.1; 0. |] |]);
+  let good = fst predictions.(0) in
+  rejected "a whitener of a singular covariance" (fun () ->
+    Combination.whitener (Cvx.psd [| [| 1.; 1. |]; [| 1.; 1. |] |]));
+  rejected "no period to fit weights on" (fun () -> Combination.weights [||]);
+  rejected "no predictor" (fun () -> Combination.weights [| [||], wavy.(0) |]);
+  rejected "another number of predictors in a period" (fun () ->
+    Combination.weights [| good, wavy.(0); Array.sub good 0 2, wavy.(1) |]);
+  rejected "a return per asset" (fun () -> Combination.weights [| good, [| 0.1 |] |]);
+  rejected "a return per asset for a likelihood" (fun () ->
+    Combination.log_likelihood good.(0) [| 0.1 |]);
+  rejected "a weight per predictor" (fun () -> Combination.covariance [| 1. |] good);
+  rejected "a weight below zero" (fun () ->
+    Combination.covariance [| 1.5; -0.5; 0. |] good);
+  rejected "weights that do not sum to one" (fun () ->
+    Combination.covariance [| 0.5; 0.2; 0.2 |] good);
   rejected "one period for an intensity" (fun () ->
     Estimate.ledoit_wolf_intensity [| [| 0.1; 0.2 |] |]);
   rejected "no history for an intensity" (fun () -> Estimate.ledoit_wolf_intensity [||]);
@@ -533,6 +930,11 @@ let () =
     [ ( "against numpy"
       , [ case "mean and covariance" test_sample
         ; case "exponentially weighted" test_weighted
+        ; case "iterated EWMA" test_iewma
+        ; case "iterated EWMA, variances and units" test_iewma_structure
+        ; case "combination of predictors" test_combination
+        ; case "combination at the edge" test_combination_at_the_edge
+        ; case "combination of one predictor" test_combination_of_one
         ; case "shrinkage" test_shrink
         ; case "factor model" test_factor_model
         ; case "small variances" test_small_variances

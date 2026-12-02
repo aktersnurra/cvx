@@ -160,6 +160,187 @@ let buy_and_hold_compounds tc =
     steps
 ;;
 
+(* Whole shares, cut towards zero: 5000 / 333 = 15.01, 3000 / 50 = 60,
+   2000 / 7 = 285.7 and -1000 / 333 = -3.003. *)
+let test_shares () =
+  Alcotest.(check (array int))
+    "cut towards zero"
+    [| 15; 60; 285; -3 |]
+    (Shares.of_weights
+       ~value:10_000.
+       ~prices:[| 333.; 50.; 7.; 333. |]
+       [| 0.5; 0.3; 0.2; -0.1 |])
+;;
+
+(* The weights of a holding give the holding back, whatever the rounding of
+   the division did, and no position is larger than its target. *)
+let shares_round_trip tc =
+  let n = draw tc ~label:"assets" (integers ~min_value:1 ~max_value:6 ()) in
+  let prices =
+    Array.init n (fun _ ->
+      draw tc ~label:"price" (floats ~min_value:0.01 ~max_value:50_000. ()))
+  in
+  let held =
+    Array.init n (fun _ ->
+      draw tc ~label:"shares" (integers ~min_value:(-100_000) ~max_value:100_000 ()))
+  in
+  let cash = draw tc ~label:"cash" (floats ~min_value:1. ~max_value:1e7 ()) in
+  let worth = ref cash in
+  Array.iteri
+    (fun i s -> worth := !worth +. Float.abs (float_of_int s *. prices.(i)))
+    held;
+  let value = !worth in
+  let weights = Array.mapi (fun i s -> float_of_int s *. prices.(i) /. value) held in
+  require
+    tc
+    ~msg:"the weights of a holding give the holding back"
+    (Shares.of_weights ~value ~prices weights = held);
+  let target =
+    Array.init n (fun _ ->
+      draw tc ~label:"weight" (floats ~min_value:(-2.) ~max_value:2. ()))
+  in
+  Array.iteri
+    (fun i s ->
+       let position = float_of_int s *. prices.(i)
+       and wanted = target.(i) *. value in
+       require
+         tc
+         ~msg:
+           (Printf.sprintf
+              "asset %d: a position of %g for a target of %g"
+              i
+              position
+              wanted)
+         (Float.abs position <= Float.abs wanted *. (1. +. 1e-9)
+          && position *. wanted >= 0.))
+    (Shares.of_weights ~value ~prices target)
+;;
+
+let prices = [| [| 100.; 20. |]; [| 110.; 20. |]; [| 55.; 25. |] |]
+let broker ~asset:_ ~value = Float.max 10. (0.0025 *. value)
+
+(* 10,000 in cash, 40% to each asset, and a fee of 0.25% with a least fee of
+   10 for each order.
+   - First prices: 40 and 200 shares for 4000 each, two fees of 10, and 1980
+     is left. Then 40 * 110 + 200 * 20 + 1980 = 10380.
+   - 40% of 10380 is 4152: 37 shares of 110 and 207 of 20. Sell 3 for 330,
+     buy 7 for 140, two fees of 10: 1980 + 330 - 140 - 20 = 2150 in cash.
+     Then 37 * 55 + 207 * 25 + 2150 = 9360. *)
+let test_run_shares () =
+  let steps =
+    Backtest.run_shares
+      ~fee:broker
+      ~cash:10_000.
+      ~policy:(fun ~history:_ ~holdings:_ -> [| 0.4; 0.4 |])
+      prices
+  in
+  Alcotest.(check int) "a step per period" 2 (Array.length steps);
+  let first = steps.(0)
+  and second = steps.(1) in
+  Alcotest.(check (array int)) "first shares" [| 40; 200 |] first.shares;
+  Alcotest.(check (array int)) "first orders" [| 40; 200 |] first.orders;
+  close "first fees" 20. first.fees;
+  close "first cash" 1980. first.cash;
+  close "first cost" 0.002 first.step.cost;
+  close_arr "first weights" [| 4000. /. 9980.; 4000. /. 9980. |] first.step.weights;
+  close "first return" 0.038 first.step.return;
+  close "first value" 1.038 first.step.value;
+  Alcotest.(check (array int)) "second shares" [| 37; 207 |] second.shares;
+  Alcotest.(check (array int)) "second orders" [| -3; 7 |] second.orders;
+  close "second fees" 20. second.fees;
+  close "second cash" 2150. second.cash;
+  close_arr
+    "second trades"
+    [| (4070. /. 10360.) -. (4400. /. 10380.); (4140. /. 10360.) -. (4000. /. 10380.) |]
+    second.step.trades;
+  close "second return" ((9360. /. 10380.) -. 1.) second.step.return;
+  close "final value" 0.936 second.step.value;
+  let s =
+    Backtest.summary (Array.map (fun (a : Backtest.account_step) -> a.step) steps)
+  in
+  close "total return" (-0.064) s.total_return;
+  close "costs" (0.002 +. (20. /. 10380.)) s.costs
+;;
+
+(* The policy sees the returns of the prices, and the weights of what it
+   holds. Holding on places no order and pays no fee. *)
+let test_run_shares_holding () =
+  let awkward =
+    [| [| 33.37; 7.13 |]; [| 35.01; 6.99 |]; [| 34.2; 7.31 |]; [| 36.6; 7.4 |] |]
+  in
+  let seen = ref [] in
+  let steps =
+    Backtest.run_shares
+      ~fee:broker
+      ~cash:12_345.67
+      ~policy:(fun ~history ~holdings ->
+        seen := (history, holdings) :: !seen;
+        if Array.length history = 0 then [| 0.45; 0.5 |] else holdings)
+      awkward
+  in
+  Alcotest.(check int) "a step per period" 3 (Array.length steps);
+  Array.iteri
+    (fun t (a : Backtest.account_step) ->
+       if t > 0
+       then (
+         Alcotest.(check (array int)) "no order" [| 0; 0 |] a.orders;
+         Alcotest.(check (array int)) "the same shares" steps.(0).shares a.shares;
+         close "no fee" 0. a.fees))
+    steps;
+  let history, holdings = List.hd !seen in
+  close_arr
+    "the returns before the last period"
+    [| (35.01 /. 33.37) -. 1.; (6.99 /. 7.13) -. 1. |]
+    history.(0);
+  Alcotest.(check int) "two returns seen" 2 (Array.length history);
+  let a = steps.(1) in
+  let worth =
+    (float_of_int a.shares.(0) *. 34.2) +. (float_of_int a.shares.(1) *. 7.31) +. a.cash
+  in
+  close_arr
+    "the weights held"
+    [| float_of_int a.shares.(0) *. 34.2 /. worth
+     ; float_of_int a.shares.(1) *. 7.31 /. worth
+    |]
+    holdings
+;;
+
+(* An account so large that a share is nothing is the backtest in weights. *)
+let test_run_shares_of_a_large_account () =
+  let policy ~history ~holdings:_ =
+    if Array.length history mod 2 = 0 then [| 0.3; 0.5 |] else [| 0.6; 0.1 |]
+  in
+  let returns =
+    Array.init 2 (fun t ->
+      Array.mapi (fun i p -> (prices.(t + 1).(i) /. p) -. 1.) prices.(t))
+  in
+  let in_weights = Backtest.run ~initial:[| 0.; 0. |] ~policy returns in
+  let in_shares = Backtest.run_shares ~cash:1e12 ~policy prices in
+  Array.iteri
+    (fun t (a : Backtest.account_step) ->
+       close "return" in_weights.(t).return a.step.return;
+       close "value" in_weights.(t).value a.step.value;
+       close_arr "weights" in_weights.(t).weights a.step.weights;
+       close_arr "trades" in_weights.(t).trades a.step.trades)
+    in_shares
+;;
+
+(* Ten shares sold short at 100 and worth 250 a period later: the account
+   has 2000 in cash and owes 2500. *)
+let test_run_shares_ruin () =
+  let steps =
+    Backtest.run_shares
+      ~cash:1000.
+      ~policy:(fun ~history:_ ~holdings:_ -> [| -1. |])
+      [| [| 100. |]; [| 250. |]; [| 100. |] |]
+  in
+  Alcotest.(check int) "the run ends" 1 (Array.length steps);
+  Alcotest.(check (array int)) "short" [| -10 |] steps.(0).shares;
+  close "cash" 2000. steps.(0).cash;
+  close "return" (-1.) steps.(0).step.return;
+  close "value" 0. steps.(0).step.value
+;;
+
 let raises f =
   match f () with
   | _ -> false
@@ -192,7 +373,25 @@ let test_inputs () =
       returns);
   rejected "a negative cost" (fun () ->
     Backtest.run ~cost:(fun _ -> -0.1) ~initial:[| 0.5; 0.5 |] ~policy:hold returns);
-  rejected "a summary of nothing" (fun () -> Backtest.summary [||])
+  rejected "a summary of nothing" (fun () -> Backtest.summary [||]);
+  let shares ?(value = 100.) ?(prices = [| 10.; 20. |]) w () =
+    Shares.of_weights ~value ~prices w
+  in
+  rejected "shares for no value" (shares ~value:0. [| 0.5; 0.5 |]);
+  rejected "a price of zero" (shares ~prices:[| 10.; 0. |] [| 0.5; 0.5 |]);
+  rejected "a weight per price" (shares [| 0.5 |]);
+  rejected "a weight that is not a number" (shares [| 0.5; Float.nan |]);
+  let run ?fee ?(cash = 1000.) ?(policy = even) p () =
+    Backtest.run_shares ?fee ~cash ~policy p
+  in
+  rejected "one row of prices" (run [| [| 100.; 20. |] |]);
+  rejected "no cash" (run ~cash:0. prices);
+  rejected "a price below zero" (run [| [| 100.; 20. |]; [| 100.; -1. |] |]);
+  rejected "rows of prices of different lengths" (run [| [| 100.; 20. |]; [| 100. |] |]);
+  rejected "a negative fee" (run ~fee:(fun ~asset:_ ~value:_ -> -1.) prices);
+  rejected
+    "a policy with a weight too few, in shares"
+    (run ~policy:(fun ~history:_ ~holdings:_ -> [| 1. |]) prices)
 ;;
 
 let () =
@@ -207,6 +406,14 @@ let () =
         ; case "partly invested" test_partly_invested
         ; case "no looking ahead" test_no_looking_ahead
         ; case "ruin" test_ruin
+        ] )
+    ; ( "in shares"
+      , [ case "whole shares" test_shares
+        ; case "the holding back" (fun () -> run_hegel_test shares_round_trip)
+        ; case "orders, fees and cash" test_run_shares
+        ; case "holding on" test_run_shares_holding
+        ; case "a large account" test_run_shares_of_a_large_account
+        ; case "ruin" test_run_shares_ruin
         ] )
     ; ( "properties"
       , [ case "buy and hold compounds" (fun () -> run_hegel_test buy_and_hold_compounds)

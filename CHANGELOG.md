@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- `Estimate.iewma`: the iterated EWMA covariance of Engle (2002), as in
+  Johansson, Ogut, Pelger, Schmelzer and Boyd (2023). The volatilities
+  follow a short half-life and the correlations a long one.
+- `Combination`: one covariance prediction from several, with weights
+  fitted on the latest periods by the largest log-likelihood. With iterated
+  EWMAs as the predictors it is the CM-IEWMA of the same paper.
+  `Combination.log_likelihood` compares predictors on periods that they
+  did not see. The fit needs a solver with the exponential cone.
+- `Shares.of_weights`: whole shares for the weights of an account, cut
+  towards zero so that limits on the sizes of positions still hold.
+- `Backtest.run_shares`: a backtest of an account in currency that holds
+  whole shares and pays a fee for each order, for example a commission
+  with a least amount.
 - `Return.certainty_equivalent`: the certainty equivalent under exponential
   utility of a forecast that is a mixture of normal distributions, such as
   the regimes of a regime-switching model. It is problem (7) of Luxenberg

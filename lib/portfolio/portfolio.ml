@@ -987,6 +987,61 @@ module Estimate = struct
     weighted_covariance weights (weighted_mean weights r assets) r assets
   ;;
 
+  (* The volatility that scales period [t] comes from the periods before it,
+     so the first period has none and is left out of the correlation. *)
+  let iewma ?(clip = 4.2) ~volatility_halflife ~correlation_halflife r =
+    let name = "iewma" in
+    let periods, assets = checked name ~least:2 r in
+    if not (clip > 0.0) then invalid "Estimate.%s: clip %g" name clip;
+    let decay =
+      if Float.is_finite volatility_halflife && volatility_halflife > 0.0
+      then Float.pow 0.5 (1.0 /. volatility_halflife)
+      else invalid "Estimate.%s: half-life %g" name volatility_halflife
+    in
+    let squares = Array.make assets 0.0
+    and weight = ref 0.0 in
+    let add row =
+      Array.iteri (fun i v -> squares.(i) <- (decay *. squares.(i)) +. (v *. v)) row;
+      weight := (decay *. !weight) +. 1.0
+    in
+    add r.(0);
+    let standardized =
+      Array.init (periods - 1) (fun k ->
+        let row = r.(k + 1) in
+        let scaled =
+          Array.mapi
+            (fun i v ->
+               let sigma = Float.sqrt (squares.(i) /. !weight) in
+               if sigma > 0.0
+               then Float.max (-.clip) (Float.min clip (v /. sigma))
+               else 0.0)
+            row
+        in
+        add row;
+        scaled)
+    in
+    let weights = decaying name ~halflife:correlation_halflife (periods - 1) in
+    let second =
+      products
+        (Array.mapi
+           (fun k row -> Array.map (( *. ) (Float.sqrt weights.(k))) row)
+           standardized)
+        assets
+    in
+    let sigma =
+      Array.mapi
+        (fun i s ->
+           if not (second.(i).(i) > 0.0)
+           then invalid "Estimate.%s: asset %d does not move" name i;
+           Float.sqrt (s /. !weight /. second.(i).(i)))
+        squares
+    in
+    Psd.of_matrix
+      (Array.mapi
+         (fun i row -> Array.mapi (fun j v -> v *. (sigma.(i) *. sigma.(j))) row)
+         second)
+  ;;
+
   let shrink ~intensity sigma =
     if not (Float.is_finite intensity && intensity >= 0.0 && intensity <= 1.0)
     then invalid "Estimate.shrink: intensity %g" intensity;
@@ -1795,6 +1850,196 @@ module Estimate = struct
   ;;
 end
 
+module Combination = struct
+  (* The lower triangle L with L L' the inverse of the covariance. *)
+  type whitener = float array array
+
+  let inverse_of_lower (lower : float array array) =
+    let n = Array.length lower in
+    let inverse = Array.make_matrix n n 0.0 in
+    for j = 0 to n - 1 do
+      let unit = Array.make n 0.0 in
+      unit.(j) <- 1.0;
+      Array.iteri (fun i v -> inverse.(i).(j) <- v) (Estimate.forward lower unit)
+    done;
+    inverse
+  ;;
+
+  let whitener sigma =
+    let fail () =
+      invalid "Combination.whitener: the covariance is not positive definite"
+    in
+    match Estimate.cholesky (Psd.to_matrix sigma) with
+    | None -> fail ()
+    | Some lower ->
+      (* With sigma = C C', its inverse is M' M for M the inverse of C. *)
+      (match
+         Estimate.cholesky
+           (Estimate.products (inverse_of_lower lower) (Array.length lower))
+       with
+       | None -> fail ()
+       | Some whitener -> whitener)
+  ;;
+
+  (* L' r *)
+  let whitened name (lower : whitener) (r : float array) =
+    let n = Array.length lower in
+    if Array.length r <> n
+    then invalid "Combination.%s: %d returns for %d assets" name (Array.length r) n;
+    let out = Array.make n 0.0 in
+    Array.iteri
+      (fun a x ->
+         if not (Float.is_finite x) then invalid "Combination.%s: a return of %g" name x;
+         for c = 0 to a do
+           out.(c) <- out.(c) +. (lower.(a).(c) *. x)
+         done)
+      r;
+    out
+  ;;
+
+  let constant n = -.float_of_int n /. 2.0 *. Float.log (2.0 *. Float.pi)
+
+  let log_likelihood (lower : whitener) r =
+    let z = whitened "log_likelihood" lower r in
+    let total = ref (constant (Array.length r)) in
+    Array.iteri
+      (fun i x -> total := !total +. Float.log lower.(i).(i) -. (x *. x /. 2.0))
+      z;
+    !total
+  ;;
+
+  type t =
+    { problem : Problem.t
+    ; weights : Solution.t -> float array
+    }
+
+  (* In the weights pi the diagonal of the combined whitener is linear, and
+     so is the whitened return: a row of [diagonals] and of [whitened] for
+     each period and asset. *)
+  let weights (periods : (whitener array * float array) array) =
+    let name = "weights" in
+    if Array.length periods = 0 then invalid "Combination.%s: no period" name;
+    let count = Array.length (fst periods.(0)) in
+    if count = 0 then invalid "Combination.%s: no predictor" name;
+    let n = Array.length (fst periods.(0)).(0) in
+    let rows f =
+      Array.concat
+        (Array.to_list
+           (Array.mapi
+              (fun j (whiteners, r) ->
+                 if Array.length whiteners <> count
+                 then
+                   invalid
+                     "Combination.%s: period %d has %d predictors, the first has %d"
+                     name
+                     j
+                     (Array.length whiteners)
+                     count;
+                 let columns = Array.map (fun l -> f l r) whiteners in
+                 Array.init n (fun i -> Array.map (fun column -> column.(i)) columns))
+              periods))
+    in
+    let whitened =
+      rows (fun (l : whitener) r ->
+        if Array.length l <> n
+        then
+          invalid
+            "Combination.%s: predictors for %d and for %d assets"
+            name
+            n
+            (Array.length l);
+        whitened name l r)
+    and diagonals = rows (fun l _ -> Array.mapi (fun i row -> row.(i)) l) in
+    let pi = var count in
+    let per_period = 1.0 /. float_of_int (Array.length periods) in
+    let problem =
+      maximize
+        (add
+           (const (constant n))
+           (sub
+              (scale_nonneg (nonneg per_period) (sum (log (mul (mat diagonals) pi))))
+              (scale_nonneg
+                 (nonneg (per_period /. 2.0))
+                 (quad_form pi (Psd.of_factor whitened)))))
+        ~subject_to:[ Limit.budget pi; Limit.long_only pi ]
+    in
+    let weights sol =
+      let raw = Array.map (Float.max 0.0) (Solution.value sol pi) in
+      let total = Array.fold_left ( +. ) 0.0 raw in
+      Array.map (fun x -> x /. total) raw
+    in
+    { problem; weights }
+  ;;
+
+  let covariance pi (whiteners : whitener array) =
+    let name = "covariance" in
+    if Array.length pi <> Array.length whiteners || Array.length pi = 0
+    then
+      invalid
+        "Combination.%s: %d weights for %d predictors"
+        name
+        (Array.length pi)
+        (Array.length whiteners);
+    Array.iteri
+      (fun k x ->
+         if not (Float.is_finite x && x >= 0.0)
+         then invalid "Combination.%s: weight %d is %g" name k x)
+      pi;
+    let total = Array.fold_left ( +. ) 0.0 pi in
+    if Float.abs (total -. 1.0) > 1e-6
+    then invalid "Combination.%s: the weights sum to %g" name total;
+    let n = Array.length whiteners.(0) in
+    let combined = Array.make_matrix n n 0.0 in
+    Array.iteri
+      (fun k (l : whitener) ->
+         if Array.length l <> n
+         then
+           invalid
+             "Combination.%s: predictors for %d and for %d assets"
+             name
+             n
+             (Array.length l);
+         for a = 0 to n - 1 do
+           for c = 0 to a do
+             combined.(a).(c) <- combined.(a).(c) +. (pi.(k) *. l.(a).(c))
+           done
+         done)
+      whiteners;
+    Psd.of_factor (inverse_of_lower combined)
+  ;;
+end
+
+module Shares = struct
+  (* The weights of a holding, [shares * price / value], must give the
+     holding back, so a count within rounding of a whole number is that
+     number. Any other count is cut towards zero. *)
+  let of_weights ~value ~prices weights =
+    let name = "Shares.of_weights" in
+    if not (Float.is_finite value && value > 0.0)
+    then invalid "%s: a value of %g" name value;
+    if Array.length weights <> Array.length prices
+    then
+      invalid
+        "%s: %d weights for %d prices"
+        name
+        (Array.length weights)
+        (Array.length prices);
+    Array.mapi
+      (fun i w ->
+         let price = prices.(i) in
+         if not (Float.is_finite price && price > 0.0)
+         then invalid "%s: the price of asset %d is %g" name i price;
+         if not (Float.is_finite w)
+         then invalid "%s: the weight of asset %d is %g" name i w;
+         let exact = w *. value /. price in
+         let near = Float.round exact in
+         if Float.abs (exact -. near) <= 1e-10 *. Float.max 1.0 (Float.abs near)
+         then int_of_float near
+         else int_of_float (Float.trunc exact))
+      weights
+  ;;
+end
+
 module Backtest = struct
   type step =
     { weights : float array
@@ -1875,6 +2120,104 @@ module Backtest = struct
            :: steps))
     in
     go 0 (Array.copy initial) 1.0 []
+  ;;
+
+  type account_step =
+    { step : step
+    ; shares : int array
+    ; orders : int array
+    ; fees : float
+    ; cash : float
+    }
+
+  let run_shares ?(fee = fun ~asset:_ ~value:_ -> 0.0) ~cash ~policy prices =
+    let name = "Backtest.run_shares" in
+    let rows = Array.length prices in
+    if rows < 2 then invalid "%s: %d rows of prices" name rows;
+    if not (Float.is_finite cash && cash > 0.0) then invalid "%s: cash of %g" name cash;
+    let assets = Array.length prices.(0) in
+    Array.iteri
+      (fun t row ->
+         if Array.length row <> assets
+         then
+           invalid
+             "%s: row %d has %d prices for %d assets"
+             name
+             t
+             (Array.length row)
+             assets;
+         Array.iteri
+           (fun i p ->
+              if not (Float.is_finite p && p > 0.0)
+              then invalid "%s: the price of asset %d in row %d is %g" name i t p)
+           row)
+      prices;
+    let returns =
+      Array.init (rows - 1) (fun t ->
+        Array.mapi (fun i p -> (prices.(t + 1).(i) /. p) -. 1.0) prices.(t))
+    in
+    let worth price shares money =
+      let total = ref money in
+      Array.iteri (fun i s -> total := !total +. (float_of_int s *. price.(i))) shares;
+      !total
+    in
+    let rec go t shares money steps =
+      let price = prices.(t) in
+      let value = worth price shares money in
+      if t = rows - 1 || value <= 0.0
+      then Array.of_list (List.rev steps)
+      else (
+        let holdings =
+          Array.mapi (fun i s -> float_of_int s *. price.(i) /. value) shares
+        in
+        let weights =
+          policy ~history:(Array.sub returns 0 t) ~holdings:(Array.copy holdings)
+        in
+        if Array.length weights <> assets
+        then
+          invalid
+            "%s: the policy gave %d weights for %d assets in period %d"
+            name
+            (Array.length weights)
+            assets
+            t;
+        let target = Shares.of_weights ~value ~prices:price weights in
+        let orders = Array.mapi (fun i s -> s - shares.(i)) target in
+        let fees = ref 0.0
+        and spent = ref 0.0 in
+        Array.iteri
+          (fun i order ->
+             if order <> 0
+             then (
+               let traded = float_of_int order *. price.(i) in
+               let paid = fee ~asset:i ~value:(Float.abs traded) in
+               if not (Float.is_finite paid && paid >= 0.0)
+               then invalid "%s: a fee of %g for asset %d in period %d" name paid i t;
+               fees := !fees +. paid;
+               spent := !spent +. traded))
+          orders;
+        let after = value -. !fees in
+        if after <= 0.0
+        then
+          invalid "%s: fees of %g for an account worth %g in period %d" name !fees value t;
+        let money = money -. !spent -. !fees in
+        let held = Array.mapi (fun i s -> float_of_int s *. price.(i) /. after) target in
+        let next = worth prices.(t + 1) target money in
+        let step =
+          { weights = held
+          ; trades = Array.mapi (fun i w -> w -. holdings.(i)) held
+          ; cost = !fees /. value
+          ; return = Float.max (-1.0) ((next /. value) -. 1.0)
+          ; value = Float.max 0.0 next /. cash
+          }
+        in
+        go
+          (t + 1)
+          target
+          money
+          ({ step; shares = target; orders; fees = !fees; cash = money } :: steps))
+    in
+    go 0 (Array.make assets 0) cash []
   ;;
 
   type summary =

@@ -125,10 +125,16 @@ What it has:
 - **Multi-period trading:** compiled once, re-solved each period with new
   holdings and forecasts.
 - **Estimates:** mean and covariance of a history, exponentially weighted
-  versions, shrinkage towards equal variances with the intensity of Ledoit
+  versions, the iterated EWMA covariance (`Estimate.iewma`) that lets the
+  volatilities change faster than the correlations, shrinkage towards equal variances with the intensity of Ledoit
   and Wolf, a statistical factor model, and Black and Litterman's expected
   returns from a market portfolio and views. The plain estimators, as a
   starting point.
+- **Combined predictions:** `Combination` joins several covariance
+  predictions into one. It fits the weights on the latest periods, so the
+  prediction follows the predictor that did well lately. With iterated
+  EWMAs of several half-lives it is the CM-IEWMA of Johansson, Ogut,
+  Pelger, Schmelzer and Boyd (2023).
 - **Estimates for heavy tails:** daily returns have outliers, and one
   outlier can ruin a sample covariance. `Estimate.student_t` gives a mean
   and a covariance that an outlier moves little. `Estimate.tyler` gives the
@@ -158,6 +164,18 @@ let policy ~history ~holdings =
 
 let steps = Backtest.run ~initial ~policy returns
 let s = Backtest.summary ~periods_per_year:12. steps
+```
+
+An account holds whole shares and pays a fee for each order.
+`Shares.of_weights` gives the shares for the weights, and
+`Backtest.run_shares` runs the same policy on prices for an account in
+currency:
+
+```ocaml
+(* 0.25%, and 39 at the least, for each order. *)
+let fee ~asset:_ ~value = Float.max 39. (0.0025 *. value)
+let steps = Backtest.run_shares ~fee ~cash:100_000. ~policy prices
+let s = Backtest.summary (Array.map (fun a -> a.Backtest.step) steps)
 ```
 
 `examples/portfolio.ml` has the whole of it.

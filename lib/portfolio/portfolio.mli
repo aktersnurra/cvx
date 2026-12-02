@@ -616,6 +616,35 @@ module Estimate : sig
       @raise Invalid_argument if [halflife] is not positive. *)
   val ewma_covariance : halflife:float -> float array array -> Psd.t
 
+  (** The iterated EWMA of Engle (2002), as in section 2.5 of Johansson,
+      Ogut, Pelger, Schmelzer and Boyd (2023): a prediction of the covariance
+      of the next period that lets the volatilities change faster than the
+      correlations.
+
+      + The volatility of each asset is the root of the weighted mean of its
+        squared returns, with weights that halve every [volatility_halflife]
+        periods.
+      + Each return is divided by the volatility predicted for its period
+        from the periods before it, and cut at [± clip] (default 4.2).
+      + The correlation is that of these standardized returns, with weights
+        that halve every [correlation_halflife] periods.
+
+      The returns are not centered: at a horizon of days the mean is small
+      next to the volatility. A common choice is a correlation half-life of
+      two to three times the volatility half-life. With fewer periods than
+      assets the estimate is singular. Use {!shrink} or {!factor_model} on
+      it. Needs two periods.
+
+      @raise Invalid_argument
+        if a half-life or [clip] is not positive, or an asset has no return
+        other than zero after the first period. *)
+  val iewma
+    :  ?clip:float
+    -> volatility_halflife:float
+    -> correlation_halflife:float
+    -> float array array
+    -> Psd.t
+
   (** [(1 - intensity) Σ + intensity v I] for the mean variance [v]: towards
       equal variances and no correlation, which steadies a covariance estimated
       from few periods.
@@ -807,6 +836,102 @@ module Estimate : sig
     -> posterior
 end
 
+(** One covariance prediction from several, with weights that follow which
+    predictor did well lately. This is the dynamically weighted combination
+    of Johansson, Ogut, Pelger, Schmelzer and Boyd (2023), chapter 3. With
+    iterated EWMAs of several pairs of half-lives as the predictors
+    ({!Estimate.iewma}) it is their CM-IEWMA.
+
+    A predictor with short half-lives does well when the market changes, and
+    one with long half-lives when it is calm. The weights are fitted on a
+    few of the latest periods, about 10, and move between them. A predictor
+    with no correlations among the others gives shrinkage, with an amount
+    that the fit selects.
+
+    {[
+      (* Each day: the predictions for the day that just ended, kept from
+         the day before, and its returns. Keep the latest ten. *)
+      let c = Combination.weights latest in
+      match solve (compile ~solver c.problem) with
+      | Ok sol -> Combination.covariance (c.weights sol) todays_whiteners
+      | Error _ -> (* keep the weights of the day before *)
+    ]}
+
+    The fit needs a solver with the exponential cone. Its size is the number
+    of predictors, whatever the number of assets. *)
+module Combination : sig
+  (** A covariance prediction in the form that is combined: the lower
+      triangle [L] with [L Lᵀ = Σ⁻¹]. Compute it once for each prediction and
+      keep it for the periods in which the prediction is used. *)
+  type whitener
+
+  (** @raise Invalid_argument
+        if the covariance is not positive definite. Use {!Estimate.shrink}
+        first on an estimate from fewer periods than assets. *)
+  val whitener : Psd.t -> whitener
+
+  (** The log-likelihood of the returns of a period, under a normal
+      distribution with mean zero and the predicted covariance:
+      [−(n/2) log 2π − ½ log det Σ − ½ rᵀΣ⁻¹r]. Its mean over periods that
+      the predictor did not see compares predictors: higher is better.
+
+      @raise Invalid_argument
+        if the number of returns is not that of the assets, or a return is
+        not finite. *)
+  val log_likelihood : whitener -> float array -> float
+
+  type t =
+    { problem : Problem.t
+    ; weights : Solution.t -> float array
+      (** one weight per predictor: not negative, with sum one *)
+    }
+
+  (** [weights periods] is the problem of the weights with the largest mean
+      {!log_likelihood} over [periods], their problem (3.3). Each period has
+      the prediction of every predictor for it, in the same order, and its
+      returns. Each prediction must come from the periods before its own.
+      The objective of the solution is that mean log-likelihood.
+
+      The combination is of the whiteners, [L = Σ πₖ Lₖ], which makes the
+      problem convex.
+
+      @raise Invalid_argument
+        if there is no period or no predictor, the periods differ in the
+        number of predictors or assets, or a return is not finite. *)
+  val weights : (whitener array * float array) array -> t
+
+  (** [covariance pi whiteners] is the combined prediction [(L Lᵀ)⁻¹] for
+      [L = Σ πₖ Lₖ].
+
+      @raise Invalid_argument
+        if the numbers of weights and predictors differ, a weight is
+        negative, the weights do not sum to one, or the predictors differ in
+        the number of assets. *)
+  val covariance : float array -> whitener array -> Psd.t
+end
+
+(** From weights to an order that a broker takes. *)
+module Shares : sig
+  (** [of_weights ~value ~prices w] is the number of whole shares of each
+      asset for the weights [w] of an account worth [value]: [w · value /
+      price], cut towards zero. A count within rounding of a whole number is
+      that number, so the weights of a holding give the holding back.
+
+      No position is larger than its target, and none changes sign. Limits
+      on the size of each weight, on the leverage and on the sum of long
+      weights therefore still hold for the shares. What the cut leaves is
+      cash: at most the price of one share for each asset. Limits that need
+      weights to balance, such as market or factor neutrality, hold only to
+      within that cash.
+
+      [value] and [prices] are in one currency.
+
+      @raise Invalid_argument
+        if [value] or a price is not positive, a weight is not finite, or
+        the lengths differ. *)
+  val of_weights : value:float -> prices:float array -> float array -> int array
+end
+
 (** Running a policy over a history of returns: what it would have held, traded,
     paid and earned. Nothing here solves a problem; the policy is any function,
     usually one that solves a compiled problem with inputs estimated from the
@@ -848,6 +973,53 @@ module Backtest : sig
     -> policy:(history:float array array -> holdings:float array -> float array)
     -> float array array
     -> step array
+
+  type account_step =
+    { step : step
+      (** in weights. The value starts from 1: times the first cash it is the
+          worth of the account. The cost is the fees as a fraction of the
+          worth before trading. *)
+    ; shares : int array (** held over the period, after trading *)
+    ; orders : int array (** shares bought, negative for sold *)
+    ; fees : float (** paid for the orders, in currency *)
+    ; cash : float (** after trading, in currency *)
+    }
+
+  (** [run_shares ~cash ~policy prices] is {!run} for an account that starts
+      with [cash] and holds whole shares. [prices] has one row per date,
+      oldest first, in the currency of the cash. At each date but the last
+      the policy is given the returns between the rows so far and the weights
+      held, and answers with weights. The account trades at the prices of
+      that date to the shares of {!Shares.of_weights} for its worth, and
+      holds them to the next date. There is one step for each date but the
+      last, fewer if the worth falls to zero.
+
+      [fee ~asset ~value] is the fee in currency for one order of [asset]
+      with a traded value of [value], a positive number. It is asked for
+      each asset whose number of shares changes. None by default. Use it for
+      a commission with a least amount and for a fee on currency exchange:
+      [fun ~asset:_ ~value -> Float.max 39. (0.0015 *. value)].
+
+      Cash earns nothing. Nothing stops the cash from falling below zero:
+      the weights are sized on the worth before the fees, so a policy that
+      invests everything can lack the fees. Leave a share in cash, and read
+      [cash] in the steps.
+
+      Use prices adjusted for splits and dividends, so that their returns
+      are total returns. The counts of shares in the past are then those of
+      today's shares.
+
+      @raise Invalid_argument
+        if there are fewer than two rows, [cash] or a price is not positive,
+        the rows differ in length, the policy answers with another number of
+        weights or one that is not finite, a fee is negative or not finite,
+        or the fees of a date are the whole worth of the account. *)
+  val run_shares
+    :  ?fee:(asset:int -> value:float -> float)
+    -> cash:float
+    -> policy:(history:float array array -> holdings:float array -> float array)
+    -> float array array
+    -> account_step array
 
   type summary =
     { total_return : float
