@@ -24,10 +24,10 @@ module Param = struct
   let set p value = { p with value }
 end
 
-module Solution = struct 
+module Solution = struct
   type solution = {
-    x      : float array;
-    duals  : float array;
+    x : float array;
+    duals : float array;
     slacks : float array option;
   }
 
@@ -37,14 +37,13 @@ module Solution = struct
     | Some idx -> Array.sub sol.x idx var.dim
 
   let make x y ?s () = { x; duals = y; slacks = s }
-
-  let of_osqp (sol: Osqp.solution) = make sol.x sol.y ()
-
-  let of_scs (sol: Scs.solution) = make sol.x sol.y sol.s ()
+  let of_osqp (sol : Osqp.solution) = make sol.x sol.y ()
+  let of_scs (sol : Scs.solution) = make sol.x sol.y sol.s ()
 end
 
-module Var_set = Set.Make(struct 
+module Var_set = Set.Make (struct
   type t = Var.t
+
   let compare a b = Int.compare a.id b.id
 end)
 
@@ -93,7 +92,6 @@ module Expr = struct
   let mat_mul a e = MatMul (a, e)
 
   let quad_form e p =
-    (* TODO: remove and let the BE handle it *)
     let p = p |> assert_symmetric |> assert_psd in
     Quad_form (e, p)
 
@@ -120,7 +118,7 @@ module Constraint = struct
   let ( == ) a b = Eq (a, b)
 end
 
-module Compiler = struct 
+module Compiler = struct
   type solver_problem =
     | QP of {
         p : float array array;
@@ -137,12 +135,7 @@ module Compiler = struct
         cone : Scs.cone;
       }
 
-  type qp_coeffs = {
-    p : float array array;
-    q : float array;
-  }
-
-
+  type qp_coeffs = { p : float array array; q : float array }
 
   let rec is_qp_expr : type a. a expr -> bool = function
     | Var _ | Const _ | Scalar _ | Param _ -> true
@@ -168,8 +161,7 @@ module Compiler = struct
     let rec aux : type a. a expr -> Var.t list -> Var.t list =
      fun e acc ->
       match e with
-      | Var v ->
-          Var_set.add v acc
+      | Var v -> Var_set.add v acc
       | Param _ | Const _ | Scalar _ -> acc
       | Add (a, b) | Sub (a, b) -> aux a acc |> aux b
       | Smul (_, e) -> aux e acc
@@ -182,37 +174,43 @@ module Compiler = struct
     in
     aux expr Var_set.empty |> Var_set.elements
 
-    let blit_block dst src idx =
-      for i = 0 to Array.length src - 1 do
-        for j = 0 to Array.length src.(0) - 1 do
-          dst.(idx + i).(idx + j) <- src.(i).(j)
-        done
+  let blit_block dst src idx =
+    for i = 0 to Array.length src - 1 do
+      for j = 0 to Array.length src.(0) - 1 do
+        dst.(idx + i).(idx + j) <- src.(i).(j)
       done
+    done
 
-  let extract_objective : type a. a expr -> qp_coeffs -> qp_coeffs =
-    fun e acc -> match e with
-      | Quad_form (Var v, p) -> 
-          let idx = Option.get v.index in
-          blit_block acc.p p idx
-          acc
-      | Sum_sq (Var v) -> 
-        
+  let blit_diagonal dst dim idx =
+    for i = 0 to dim - 1 do
+      dst.(idx + i).(idx + i) <- 1.0
+    done
 
-  let extract_qp (Minimize (obj, constrs)) =
-    let vars = Var_set.union (collect_vars obj) (collect_vars constrs) in
-    
+  let rec extract_objective : type a. a expr -> qp_coeffs -> qp_coeffs =
+   fun e acc ->
+    match e with
+    | Quad_form (Var v, p) ->
+        let idx = Option.get v.index in
+        blit_block acc.p p idx;
+        acc
+    | Sum_sq (Var v) ->
+        let idx = Option.get v.index in
+        blit_diagonal acc.p v.dim idx;
+        acc
 
-  let compile p = 
-    if is_qp p then begin
-      let compiled = extract_qp p in
-    end
-    else begin
-
-      end
+  (* let extract_qp (Minimize (obj, constrs)) = *)
+  (*   let vars = Var_set.union (collect_vars obj) (collect_vars constrs) in *)
+  (**)
+  (* let compile p =  *)
+  (*   if is_qp p then begin *)
+  (*     let compiled = extract_qp p in *)
+  (*   end *)
+  (*   else begin *)
+  (**)
+  (*   end *)
 
   (* let compile_qp = () *)
   (* let compile_conic = () *)
-
 end
 
 (* module Problem = struct *)
