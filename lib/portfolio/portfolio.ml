@@ -1369,7 +1369,11 @@ module Estimate = struct
     in
     (* Palomar (3.8): the mean with the weights of the last mean and scatter,
        then the scatter with the weights of the new mean and the last
-       scatter. *)
+       scatter. The scatter is divided by the sum of the weights where the
+       book has the number of periods. The fixed point is the same, since
+       the weights there have mean one (multiply (3.6) by the inverse of
+       the scatter and take the trace), and it is reached in tens of steps
+       where the other takes hundreds. *)
     let rec go mean scatter count =
       if count > steps then unsettled name;
       let lower = factor name scatter in
@@ -1377,8 +1381,9 @@ module Estimate = struct
       let total = Array.fold_left ( +. ) 0.0 w in
       let mean' = weighted_mean (Array.map (fun v -> v /. total) w) r assets in
       let x = centered r mean' in
-      let w = Array.map (fun v -> v /. t) (weights lower x) in
-      let scatter' = scaled_products w x assets in
+      let w = weights lower x in
+      let total = Array.fold_left ( +. ) 0.0 w in
+      let scatter' = scaled_products (Array.map (fun v -> v /. total) w) x assets in
       let size = largest_diagonal scatter' in
       let moved = ref 0.0 in
       Array.iteri (fun i v -> moved := Float.max !moved (Float.abs (v -. mean.(i)))) mean';
@@ -1732,20 +1737,26 @@ module Backtest = struct
         let paid = cost trades in
         if not (Float.is_finite paid && paid >= 0.0)
         then invalid "Backtest.run: a cost of %g in period %d" paid t;
-        let earned = ref (-.paid) in
-        Array.iteri (fun i w -> earned := !earned +. (w *. returns.(t).(i))) weights;
-        let growth = 1.0 +. !earned in
+        let gained = ref 0.0 in
+        Array.iteri (fun i w -> gained := !gained +. (w *. returns.(t).(i))) weights;
+        let earned = !gained -. paid in
+        let growth = 1.0 +. earned in
         let value = Float.max 0.0 (value *. growth) in
+        (* The cost is taken from every position in proportion, so the
+           weights are what the returns alone made of them. *)
         let drifted =
-          if growth > 0.0
-          then Array.mapi (fun i w -> w *. (1.0 +. returns.(t).(i)) /. growth) weights
+          if growth > 0.0 && 1.0 +. !gained > 0.0
+          then
+            Array.mapi
+              (fun i w -> w *. (1.0 +. returns.(t).(i)) /. (1.0 +. !gained))
+              weights
           else weights
         in
         go
           (t + 1)
           drifted
           value
-          ({ weights; trades; cost = paid; return = Float.max (-1.0) !earned; value }
+          ({ weights; trades; cost = paid; return = Float.max (-1.0) earned; value }
            :: steps))
     in
     go 0 (Array.copy initial) 1.0 []

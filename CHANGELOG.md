@@ -48,6 +48,14 @@
 - `Estimate.macroeconomic_factor_model` and
   `Estimate.fundamental_factor_model`: factor models by regression (Palomar
   3.6.2), checked against numpy.
+- Fixed, from a backtest over the whole real-data history: after a period
+  with a cost, `Backtest.run` gave the policy weights that summed to more
+  than one. A cost now lowers the value and does not change the weights.
+- `Estimate.student_t` is faster: about 20 iterations on real returns. The
+  iteration of the book needed 350 to 650.
+- `scripts/install-solvers.sh` builds libraries that do not depend on the
+  processor of the build machine. A cached build crashed on a different CI
+  runner with an illegal instruction.
 - CI: a GitHub Actions workflow builds the solver libraries, checks the
   format, runs the tests and checks the Lean model.
 - `scripts/install-solvers.sh` builds and installs SCS 3.3.2, OSQP 1.0.0

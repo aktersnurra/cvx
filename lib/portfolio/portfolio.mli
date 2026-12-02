@@ -766,7 +766,8 @@ module Backtest : sig
       the period it decides for. The rows it is given are the rows of [returns]
       themselves, not copies, and must be left as they are. [cost] is given the trades and answers with
       their cost as a fraction of the value; none by default. After the period
-      the weights are what the returns made of them.
+      the weights are what the returns made of them: a cost lowers the value
+      and leaves the weights as they are.
 
       One step per period, fewer if the value falls to zero, where the run ends;
       the return of that last step is -1 at the least, however much more the

@@ -12,6 +12,9 @@
 # Clarabel also needs git and cargo. It compiles its own OpenBLAS and takes
 # several minutes.
 #
+# The libraries do not depend on the processor of the machine that builds
+# them. You can copy them to a different machine of the same architecture.
+#
 # The bindings open libscsdir.so, libosqp.so and libclarabel_c.so by name.
 # Thus the loader must search the lib directory of the prefix. It usually
 # searches /usr/local/lib after ldconfig. For a different prefix, set
@@ -56,7 +59,8 @@ for solver in $solvers; do
     scs)
       echo "SCS $SCS_VERSION -> $prefix"
       fetch cvxgrp/scs "$SCS_VERSION" "$work/scs"
-      make -C "$work/scs" -j4 out/libscsdir.so >"$work/scs.log" 2>&1 || { tail -20 "$work/scs.log"; exit 1; }
+      # Without -march=native, which the makefile has by default.
+      make -C "$work/scs" -j4 OPT="-O3 -fno-math-errno" out/libscsdir.so >"$work/scs.log" 2>&1 || { tail -20 "$work/scs.log"; exit 1; }
       $as_root mkdir -p "$prefix/lib" "$prefix/include/scs"
       $as_root cp -P "$work"/scs/out/libscsdir.so* "$prefix/lib/"
       $as_root cp "$work"/scs/include/*.h "$prefix/include/scs/"
@@ -78,7 +82,7 @@ for solver in $solvers; do
       {
         git clone --depth 1 --branch "v$CLARABEL_VERSION" --recurse-submodules --shallow-submodules \
           https://github.com/oxfordcontrol/Clarabel.cpp "$work/clarabel"
-        cargo build --release --manifest-path "$work/clarabel/rust_wrapper/Cargo.toml" \
+        OPENBLAS_DYNAMIC_ARCH=1 cargo build --release --manifest-path "$work/clarabel/rust_wrapper/Cargo.toml" \
           --features sdp,clarabel/sdp-openblas
       } >"$work/clarabel.log" 2>&1 || { tail -20 "$work/clarabel.log"; exit 1; }
       $as_root mkdir -p "$prefix/lib" "$prefix/include/clarabel"

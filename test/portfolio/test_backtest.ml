@@ -51,6 +51,26 @@ let test_rebalancing_with_costs () =
   close "mean return" ((0.05 -. 0.25 -. (1. /. 2100.)) /. 2.) s.mean_return
 ;;
 
+(* The cost comes out of the value, and every position gives up its share of
+   it: the weights after a period that had a cost still sum to one. Half and
+   half over a period where the first asset halves becomes a third and two
+   thirds, whatever was paid. *)
+let test_weights_after_a_cost () =
+  let cost z = 0.01 *. Array.fold_left (fun s v -> s +. Float.abs v) 0. z in
+  let policy ~history ~holdings =
+    if Array.length history = 1 then [| 0.5; 0.5 |] else holdings
+  in
+  let steps =
+    Backtest.run
+      ~cost
+      ~initial:[| 0.5; 0.5 |]
+      ~policy
+      [| [| 0.10; 0. |]; [| -0.50; 0. |]; [| 0.; 0. |] |]
+  in
+  Alcotest.(check bool) "a cost was paid" true (steps.(1).cost > 0.);
+  close_arr "held after it" [| 1. /. 3.; 2. /. 3. |] steps.(2).weights
+;;
+
 (* Returns of 10% and 30%: mean 0.2, standard deviation sqrt 0.02, and with
    four periods a year the ratio is doubled. *)
 let test_summary () =
@@ -182,6 +202,7 @@ let () =
     [ ( "by hand"
       , [ case "buy and hold" test_buy_and_hold
         ; case "rebalancing with costs" test_rebalancing_with_costs
+        ; case "weights after a cost" test_weights_after_a_cost
         ; case "summary" test_summary
         ; case "partly invested" test_partly_invested
         ; case "no looking ahead" test_no_looking_ahead
