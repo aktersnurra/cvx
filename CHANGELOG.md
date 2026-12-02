@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 - 2026-12-02
 
 - `Estimate.tyler` and `Estimate.student_t` take `~shrinkage`, from 0 to 1.
   With it they accept a history with fewer periods than assets. For Tyler
