@@ -69,6 +69,9 @@ let accepted =
   ; "minimize evar", "minimize (Risk.evar ~level:0.9 losses).value"
   ; "evar of a convex loss", "minimize (Risk.evar ~level:0.9 (abs w)).value"
   ; "maximize growth", "maximize (Return.log_growth [| mu; mu |] w)"
+  ; ( "maximize a certainty equivalent"
+    , "maximize (Return.certainty_equivalent ~risk_aversion:2. [ Return.{ probability = \
+       1.; mean = mu; covariance = sigma } ] w)" )
   ; ( "maximize the worst-case return"
     , "maximize (Return.worst_case_expected mu ~radius:0.1 ~shape:sigma w)" )
   ; ( "a forecast as a parameter"
@@ -119,6 +122,9 @@ let rejected =
   ; "relative drawdown of a convex path", "Limit.relative_drawdown (abs w) ~at_most:0.1"
   ; "relative drawdown of a concave path", "Limit.relative_drawdown (sqrt w) ~at_most:0.1"
   ; "minimize growth", "minimize (Return.log_growth [| mu; mu |] w)"
+  ; ( "minimize a certainty equivalent"
+    , "minimize (Return.certainty_equivalent ~risk_aversion:2. [ Return.{ probability = \
+       1.; mean = mu; covariance = sigma } ] w)" )
   ; ( "minimize the worst-case return"
     , "minimize (Return.worst_case_expected mu ~radius:0.1 ~shape:sigma w)" )
   ; ( "maximize a worst-case volatility"

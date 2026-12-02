@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `Return.certainty_equivalent`: the certainty equivalent under exponential
+  utility of a forecast that is a mixture of normal distributions, such as
+  the regimes of a regime-switching model. It is problem (7) of Luxenberg
+  and Boyd (2023). With one component it is the mean-variance objective.
+  Needs a solver with the exponential cone.
+
 ## 0.3.0 - 2026-12-03
 
 - Changed: `Iteration_limit` carries a value, `Solution.t option`. It holds

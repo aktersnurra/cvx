@@ -44,6 +44,36 @@ module Return : sig
       criterion. Needs a solver with the exponential cone. *)
   val log_growth : float array array -> (yes, yes) t -> (no, _) t
 
+  (** One regime of a forecast that is a mixture of normal distributions:
+      with this probability, the returns have this mean and covariance. *)
+  type component =
+    { probability : float
+    ; mean : float array
+    ; covariance : Psd.t
+    }
+
+  (** The return for certain that is worth as much as the portfolio to an
+      investor with exponential utility, when the returns come from a
+      mixture of normal distributions:
+      [−(1/γ) log E exp(−γ wᵀr)] for the risk aversion [γ]. Maximizing it
+      maximizes the expected utility (Luxenberg and Boyd 2023, problem (7)).
+
+      With one component it is [μᵀw − (γ/2) wᵀΣw]. With several it also
+      counts what the variance leaves out: a regime that is unlikely and bad
+      weighs more than its share of the variance. The components are the
+      regimes of the next period, for example from a regime-switching model.
+      Needs a solver with the exponential cone.
+
+      @raise Invalid_argument
+        if [risk_aversion] is not positive, there is no component, a
+        probability is not positive, the probabilities do not sum to one, or
+        a dimension disagrees. *)
+  val certainty_equivalent
+    :  risk_aversion:float
+    -> component list
+    -> (yes, yes) t
+    -> (no, _) t
+
   (** The least expected return over forecasts in an ellipsoid around [mu]:
       [muᵀw - radius · sqrt (wᵀSw)] for the shape matrix [S]. Needs a solver
       with the second-order cone.

@@ -66,6 +66,46 @@ module Return = struct
   let worst_case_expected mu ~radius ~shape w =
     sub (dot mu w) (scale_nonneg (nonneg radius) (root_norm shape w))
   ;;
+
+  type component =
+    { probability : float
+    ; mean : float array
+    ; covariance : Psd.t
+    }
+
+  (* In a regime the return of [w] is normal, so the mean of
+     [exp (-g R)] there is [exp (-g mu'w + g^2/2 w'Sigma w)]. The log of the
+     mixture of these is a log-sum-exp of convex quadratics. *)
+  let certainty_equivalent ~risk_aversion components w =
+    let name = "Return.certainty_equivalent" in
+    let g = risk_aversion in
+    if not (Float.is_finite g && g > 0.0) then invalid "%s: risk aversion %g" name g;
+    if components = [] then invalid "%s: no component" name;
+    let total = ref 0.0 in
+    let exponents =
+      List.mapi
+        (fun k c ->
+           if not (Float.is_finite c.probability && c.probability > 0.0)
+           then invalid "%s: component %d has probability %g" name k c.probability;
+           total := !total +. c.probability;
+           if Array.length c.mean <> dim w || Psd.dim c.covariance <> dim w
+           then
+             invalid
+               "%s: component %d has %d means and a covariance of %d for %d assets"
+               name
+               k
+               (Array.length c.mean)
+               (Psd.dim c.covariance)
+               (dim w);
+           add
+             (sub (const (Float.log c.probability)) (scale g (dot c.mean w)))
+             (scale_nonneg (nonneg (g *. g /. 2.0)) (quad_form w c.covariance)))
+        components
+    in
+    if Float.abs (!total -. 1.0) > 1e-9
+    then invalid "%s: the probabilities sum to %g" name !total;
+    neg (scale_nonneg (nonneg (1.0 /. g)) (log_sum_exp (concat exponents)))
+  ;;
 end
 
 module Risk = struct

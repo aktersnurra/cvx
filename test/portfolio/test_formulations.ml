@@ -37,6 +37,7 @@ let solved solver problem = Cvx.compile ~solver problem |> Cvx.solve |> ok
 let close = Alcotest.(check (float 1e-4))
 let close_arr = Alcotest.(check (array (float 1e-4)))
 let value e = (Cvx.evaluate e).(0)
+let value_of = value
 
 (* Sigma = [4 1; 1 2] with inverse [2 -1; -1 4] / 7, and mu = (0.1, 0.2). *)
 let sigma = Cvx.psd [| [| 4.; 1. |]; [| 1.; 2. |] |]
@@ -339,6 +340,111 @@ let test_log_growth () =
     (value (Return.log_growth outcomes (vec [| 0.5; 0.5 |])))
 ;;
 
+(* Two regimes for three assets: a calm one four days in five, and one where
+   the first two assets fall together. *)
+let regimes : Return.component list =
+  [ { probability = 0.8
+    ; mean = [| 0.010; 0.006; 0.002 |]
+    ; covariance =
+        Cvx.psd
+          [| [| 0.0040; 0.0012; 0.0000 |]
+           ; [| 0.0012; 0.0025; 0.0002 |]
+           ; [| 0.0000; 0.0002; 0.0004 |]
+          |]
+    }
+  ; { probability = 0.2
+    ; mean = [| -0.060; -0.020; 0.004 |]
+    ; covariance =
+        Cvx.psd
+          [| [| 0.0250; 0.0120; -0.0010 |]
+           ; [| 0.0120; 0.0160; -0.0004 |]
+           ; [| -0.0010; -0.0004; 0.0009 |]
+          |]
+    }
+  ]
+;;
+
+(* -(1 / gamma) log of the mean of exp (-gamma R) over the mixture, written
+   out: in each regime the return of the weights is normal. *)
+let certain ~risk_aversion:g (components : Return.component list) w =
+  let total =
+    List.fold_left
+      (fun acc (c : Return.component) ->
+         let m = Array.fold_left ( +. ) 0. (Array.mapi (fun i x -> x *. w.(i)) c.mean) in
+         let s = Cvx.Psd.to_matrix c.covariance in
+         let v = ref 0. in
+         Array.iteri
+           (fun i row -> Array.iteri (fun j x -> v := !v +. (w.(i) *. x *. w.(j))) row)
+           s;
+         acc +. (c.probability *. Float.exp ((-.g *. m) +. (g *. g /. 2. *. !v))))
+      0.
+      components
+  in
+  -.Float.log total /. g
+;;
+
+(* The expected numbers are from the CVXPY code in section 3.2 of Luxenberg
+   and Boyd (2023), with Clarabel at a tolerance of 1e-12: their objective
+   K, and here -K / gamma. *)
+let test_certainty_equivalent () =
+  let open Cvx in
+  let best ~risk_aversion limits =
+    let w = var 3 in
+    let sol =
+      solved
+        scs
+        (maximize
+           (Return.certainty_equivalent ~risk_aversion regimes w)
+           ~subject_to:(Limit.budget w :: limits w))
+    in
+    Solution.objective sol, Solution.value sol w
+  in
+  let close9 = Alcotest.(check (float 1e-9)) in
+  let value, w = best ~risk_aversion:10. (fun w -> [ Limit.long_only w ]) in
+  close9 "long only" (-4.068323823157e-05) value;
+  close_arr "long only, weights" [| 0.; 0.04592897987645; 0.9540710201229 |] w;
+  close9 "long only, written out" (certain ~risk_aversion:10. regimes w) value;
+  let value, w = best ~risk_aversion:10. (fun w -> [ Limit.leverage w 1.6 ]) in
+  close9 "long and short" (-2.634860862599e-05) value;
+  close_arr
+    "long and short, weights"
+    [| -0.02090081246081; 0.06158462813959; 0.9593161843212 |]
+    w;
+  let value, w = best ~risk_aversion:40. (fun w -> [ Limit.long_only w ]) in
+  close9 "more averse" (-7.169908841848e-03) value;
+  close_arr
+    "more averse, weights"
+    [| 0.03106080809812; 0.03916731738383; 0.9297718745162 |]
+    w;
+  (* At given weights. *)
+  let held = [| 0.5; 0.3; 0.2 |] in
+  Alcotest.(check (float 1e-12))
+    "at given weights"
+    (certain ~risk_aversion:10. regimes held)
+    (value_of (Return.certainty_equivalent ~risk_aversion:10. regimes (vec held)))
+;;
+
+(* One regime is the mean less half the risk aversion times the variance, and
+   a regime cut in two is the regime. *)
+let test_certainty_equivalent_of_one () =
+  let open Cvx in
+  let calm = List.hd regimes in
+  let one = [ { calm with probability = 1. } ]
+  and halves = [ { calm with probability = 0.5 }; { calm with probability = 0.5 } ] in
+  let held = [| 0.5; 0.3; 0.2 |] in
+  let mean_variance =
+    let open Syntax in
+    value_of
+      (Return.expected calm.mean (vec held)
+       - (nonneg 5. * Risk.variance calm.covariance (vec held)))
+  in
+  let at components =
+    value_of (Return.certainty_equivalent ~risk_aversion:10. components (vec held))
+  in
+  Alcotest.(check (float 1e-12)) "one regime" mean_variance (at one);
+  Alcotest.(check (float 1e-12)) "the same regime twice" mean_variance (at halves)
+;;
+
 (* The forecast of asset 1 is uncertain: its worst case is 0.2 less the
    radius. Asset 0 is certain at 0.1. Along the budget line the worst-case
    return is 0.1 + (0.1 - radius) w1, so the radius decides which asset is
@@ -443,6 +549,23 @@ let test_inputs () =
   rejected "a budget of zero" (fun () ->
     Formulation.risk_parity ~budgets:[| 1.; 0. |] sigma);
   rejected "a return per asset" (fun () -> Formulation.max_sharpe ~mu:[| 0.1 |] sigma);
+  let w = Cvx.var 3 in
+  let equivalent ?(risk_aversion = 10.) components () =
+    Return.certainty_equivalent ~risk_aversion components w
+  in
+  let calm = List.hd regimes in
+  rejected "no risk aversion" (equivalent ~risk_aversion:0. regimes);
+  rejected "no regime" (equivalent []);
+  rejected "probabilities that do not sum to one" (equivalent [ calm ]);
+  rejected
+    "a regime of no probability"
+    (equivalent [ { calm with probability = 1. }; { calm with probability = 0. } ]);
+  rejected
+    "a mean per asset"
+    (equivalent [ { calm with probability = 1.; mean = [| 0.1 |] } ]);
+  rejected
+    "a covariance of another size"
+    (equivalent [ { calm with probability = 1.; covariance = sigma } ]);
   rejected "an exposure limit per factor" (fun () ->
     Formulation.max_sharpe
       ~limits:
@@ -505,6 +628,8 @@ let () =
         ] )
     ; ( "terms"
       , [ case "log growth" test_log_growth
+        ; case "certainty equivalent" test_certainty_equivalent
+        ; case "certainty equivalent of one regime" test_certainty_equivalent_of_one
         ; case "worst-case expected return" test_worst_case_expected
         ; case "tracking on scenarios" test_tracking_scenarios
         ; case "Huber tracking" test_huber_tracking

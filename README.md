@@ -107,7 +107,8 @@ let problem =
 What it has:
 
 - **Returns:** expected, per scenario, cumulative, log growth (Kelly), worst
-  case over an ellipsoid of forecasts.
+  case over an ellipsoid of forecasts, and the certainty equivalent of a
+  forecast with regimes (a mixture of normal distributions).
 - **Risk:** variance, volatility, factor-model variance, tracking error,
   worst-case variance over a list or a box of covariances, a covariance as
   a parameter; on scenarios, mean absolute deviation, semivariance,
