@@ -606,10 +606,11 @@ let infeasible_names name = function
    zero on the second constraint, although the first is feasible alone. Both
    names are then given.
 
-   SCS is allowed to give up instead. Its iterates on this problem are wild
-   for thousands of steps, and whether it then sees the infeasibility depends
-   on the rounding of the machine: it did on some CI runners and not on
-   others. It must not claim a solution. *)
+   SCS is only kept from a solution. Its iterates on this problem are wild
+   for thousands of steps, and its verdict depends on the rounding of the
+   machine. On one CI runner it was unbounded: the direction of falling x
+   breaks the first constraint by 1e-7, which is the tolerance of SCS for
+   such a direction. *)
 let test_infeasibility_with_uneven_scales () =
   let open Cvx in
   let open Syntax in
@@ -632,8 +633,8 @@ let test_infeasibility_with_uneven_scales () =
   match result scs with
   | Error (Infeasible names) ->
     Alcotest.(check (list string)) "SCS" [ "big"; "nonpos" ] names
-  | Error Iteration_limit -> ()
-  | Error e -> Alcotest.failf "SCS: %s" (error_to_string e)
+  | Error (Unbounded | Iteration_limit) -> ()
+  | Error (Solver_failed msg) -> Alcotest.failf "SCS: %s" msg
   | Ok _ -> Alcotest.fail "SCS: a solution of an infeasible problem"
 ;;
 
