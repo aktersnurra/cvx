@@ -70,7 +70,7 @@ let solver ?(settings = default_settings) () : Solver.t =
       | Ok sol when sol.accurate -> Ok { x = sol.x; y = sol.y }
       (* What OSQP marks inaccurate is where it stood when it ran out of
          iterations: close by a looser measure, but not what was asked for. *)
-      | Ok _ -> Error Iteration_limit
+      | Ok sol -> Error (Iteration_limit (Some { x = sol.x; y = sol.y }))
       | Error (Solve_failed Primal_infeasible) ->
         Error
           (Infeasible (Result.to_option (Osqp.primal_infeasibility_certificate t.osqp)))
@@ -80,7 +80,7 @@ let solver ?(settings = default_settings) () : Solver.t =
              ( Max_iter_reached
              | Time_limit_reached
              | Primal_infeasible_inaccurate
-             | Dual_infeasible_inaccurate )) -> Error Iteration_limit
+             | Dual_infeasible_inaccurate )) -> Error (Iteration_limit None)
       | Error e -> Error (Failed ("OSQP: " ^ describe e))
     ;;
   end)

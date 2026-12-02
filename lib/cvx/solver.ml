@@ -1,13 +1,13 @@
-type failure =
-  | Infeasible of float array option
-  | Unbounded
-  | Iteration_limit
-  | Failed of string
-
 type raw =
   { x : float array
   ; y : float array
   }
+
+type failure =
+  | Infeasible of float array option
+  | Unbounded
+  | Iteration_limit of raw option
+  | Failed of string
 
 module type S = sig
   type t

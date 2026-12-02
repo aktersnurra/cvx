@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Changed: `Iteration_limit` carries a value, `Solution.t option`. It holds
+  the point where the solver stopped, when the solver marks that point as
+  close to a solution: what OSQP and SCS call inaccurate and Clarabel almost
+  solved. Before, the point was lost. `Ok` still means that the tolerances
+  were met. Change `Error Iteration_limit` to `Error (Iteration_limit _)`
+  in a match. For a solver package, `Solver.failure` has
+  `Iteration_limit of raw option`.
+
 ## 0.2.0 - 2026-12-02
 
 - `Estimate.tyler` and `Estimate.student_t` take `~shrinkage`, from 0 to 1.

@@ -294,25 +294,6 @@ val log_det : Sym.t -> (no, yes) t
 
 (** {1 Solving} *)
 
-type error =
-  | Infeasible of string list
-  (** The constraints the solver's certificate of infeasibility uses, by
-          name, or as written for one without a name, preceded by
-          ["the domain of the objective"] when the objective is part of the
-          reason (as in maximizing [log x] subject to [x <= -1]). The list is as
-          accurate as the certificate: a solver may include a constraint that
-          plays no part, and where the certificate leaves a variable unaccounted
-          for, every constraint on that variable is listed. Empty when the
-          solver gives no certificate. *)
-  | Unbounded
-  | Iteration_limit
-  (** The solver stopped before meeting its tolerances, at its iteration
-          limit or earlier. OSQP and SCS report this for every result they
-          mark inaccurate, and Clarabel for the ones it calls almost solved. *)
-  | Solver_failed of string
-
-val error_to_string : error -> string
-
 (** [bind p values] gives the parameter [p] its value for one solve. Also
     written [p := values] with {!Syntax} open.
 
@@ -400,6 +381,28 @@ module Solution : sig
         values is not its dimension. *)
   val with_values : t -> ((yes, yes) expr * float array) list -> t
 end
+
+type error =
+  | Infeasible of string list
+  (** The constraints the solver's certificate of infeasibility uses, by
+          name, or as written for one without a name, preceded by
+          ["the domain of the objective"] when the objective is part of the
+          reason (as in maximizing [log x] subject to [x <= -1]). The list is as
+          accurate as the certificate: a solver may include a constraint that
+          plays no part, and where the certificate leaves a variable unaccounted
+          for, every constraint on that variable is listed. Empty when the
+          solver gives no certificate. *)
+  | Unbounded
+  | Iteration_limit of Solution.t option
+  (** The solver stopped before meeting its tolerances, at its iteration
+          limit or earlier. With the point where it stood, when the solver
+          itself marks that point as close to a solution: what OSQP and SCS
+          call inaccurate and Clarabel almost solved. Such a point meets
+          looser tolerances that the solver chooses, not yours. Check it
+          before you use it. *)
+  | Solver_failed of string
+
+val error_to_string : error -> string
 
 (** Solves with the given parameter values, reusing the solver workspace.
 

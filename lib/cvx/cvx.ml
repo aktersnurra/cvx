@@ -346,21 +346,6 @@ let minimize ?(subject_to = []) objective = problem Minimize subject_to objectiv
 let maximize ?(subject_to = []) objective = problem Maximize subject_to objective
 let pp = Problem.pp
 
-type error =
-  | Infeasible of string list
-  | Unbounded
-  | Iteration_limit
-  | Solver_failed of string
-
-let error_to_string = function
-  | Infeasible [] -> "the problem is infeasible"
-  | Infeasible names ->
-    "the problem is infeasible; the contradiction is among: " ^ String.concat ", " names
-  | Unbounded -> "the problem is unbounded"
-  | Iteration_limit -> "the solver reached its iteration limit"
-  | Solver_failed msg -> "the solver failed: " ^ msg
-;;
-
 let bind (e : Expr.t) values : Param.binding =
   match e.node with
   | Param p ->
@@ -515,6 +500,21 @@ module Solution = struct
   ;;
 end
 
+type error =
+  | Infeasible of string list
+  | Unbounded
+  | Iteration_limit of Solution.t option
+  | Solver_failed of string
+
+let error_to_string = function
+  | Infeasible [] -> "the problem is infeasible"
+  | Infeasible names ->
+    "the problem is infeasible; the contradiction is among: " ^ String.concat ", " names
+  | Unbounded -> "the problem is unbounded"
+  | Iteration_limit _ -> "the solver stopped before it met its tolerances"
+  | Solver_failed msg -> "the solver failed: " ^ msg
+;;
+
 (* A multiplier this far below the largest one is taken to be zero. *)
 let certificate_tolerance = 1e-6
 let objective_domain = "the domain of the objective"
@@ -591,9 +591,11 @@ let solve ?warm_start ?(params = []) (Compiled.Compiled c) =
       S.update c.work ?p:data.p ~q:data.q ?a:data.a ~b:data.b ()
       |> Result.map_error (fun msg -> Solver_failed msg)
   in
+  let solution raw =
+    { Solution.canon; problem = c.problem; raw; params; solver = S.used c.work }
+  in
   match S.solve ?warm_start c.work with
-  | Ok raw ->
-    Ok { Solution.canon; problem = c.problem; raw; params; solver = S.used c.work }
+  | Ok raw -> Ok (solution raw)
   | Error (Infeasible certificate) ->
     Error
       (Infeasible
@@ -606,6 +608,6 @@ let solve ?warm_start ?(params = []) (Compiled.Compiled c) =
                  ~a:(Option.value data.a ~default:canon.program.a))
             certificate))
   | Error Unbounded -> Error Unbounded
-  | Error Iteration_limit -> Error Iteration_limit
+  | Error (Iteration_limit close) -> Error (Iteration_limit (Option.map solution close))
   | Error (Failed msg) -> Error (Solver_failed msg)
 ;;

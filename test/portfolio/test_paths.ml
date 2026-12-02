@@ -117,7 +117,7 @@ let least_of tc (measure : Risk.constrained) =
          (Cvx.minimize measure.value ~subject_to:[ measure.subject_to ]))
   with
   | Ok sol -> Cvx.Solution.objective sol
-  | Error Iteration_limit ->
+  | Error (Iteration_limit _) ->
     assume tc false;
     Float.nan
   | Error e -> Alcotest.failf "unexpected error: %s" (Cvx.error_to_string e)
@@ -525,7 +525,7 @@ let relative_drawdown_is_kept tc =
            [ Limit.budget w; Limit.long_only w; Limit.relative_drawdown path ~at_most ])
     |> solve
   with
-  | Error Iteration_limit -> assume tc false
+  | Error (Iteration_limit _) -> assume tc false
   | Error e -> Alcotest.failf "unexpected error: %s" (Cvx.error_to_string e)
   | Ok sol ->
     let weights = Solution.value sol w in
@@ -559,14 +559,14 @@ let relative_drawdown_is_exact tc =
   assume tc (fall <= 0.9);
   (match pinned loose returns weights ~at_most:(fall +. 0.01) with
    | Ok _ -> ()
-   | Error Iteration_limit -> assume tc false
+   | Error (Iteration_limit _) -> assume tc false
    | Error e -> Alcotest.failf "a fall below the limit: %s" (Cvx.error_to_string e));
   if fall >= 0.02
   then (
     match pinned loose returns weights ~at_most:(fall -. 0.01) with
     | Error (Infeasible names) ->
       require tc ~msg:"named" (names = [] || List.mem "relative drawdown" names)
-    | Error Iteration_limit -> assume tc false
+    | Error (Iteration_limit _) -> assume tc false
     | Ok _ -> Alcotest.fail "a fall above the limit is allowed"
     | Error e -> Alcotest.failf "unexpected error: %s" (Cvx.error_to_string e))
 ;;

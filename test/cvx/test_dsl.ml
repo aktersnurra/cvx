@@ -22,6 +22,9 @@ let last_update = ref no_update
 (* When set, the fake solver reports infeasibility with this certificate. *)
 let certificate : (Cone_program.t -> float array) option ref = ref None
 
+(* When set, the fake solver stops early, with or without a point. *)
+let early : (Cone_program.t -> Solver.raw option) option ref = ref None
+
 (* Returns x_j = j, so the value of a variable shows which columns it has. *)
 let fake : Solver.t =
   (module struct
@@ -43,9 +46,10 @@ let fake : Solver.t =
     ;;
 
     let solve ?warm_start:_ p : (Solver.raw, Solver.failure) result =
-      match !certificate with
-      | Some f -> Error (Infeasible (Some (f p)))
-      | None ->
+      match !certificate, !early with
+      | Some f, _ -> Error (Infeasible (Some (f p)))
+      | None, Some f -> Error (Iteration_limit (f p))
+      | None, None ->
         Ok
           { x = Array.init (Cone_program.num_vars p) float_of_int
           ; y = Array.init (Cone_program.num_rows p) float_of_int
@@ -267,6 +271,42 @@ let test_certificate_owners () =
     "problem order"
     [ "the domain of the objective"; "linear"; "ball" ]
     (names [ 7; 0; 10 ])
+;;
+
+(* A solver that stops short of its tolerances can hand over where it
+   stood. That point comes back as a solution inside the error, to read like
+   any other, and never as a result. *)
+let test_stopped_early () =
+  let open Syntax in
+  let x = var 2 in
+  let stopped point =
+    early.contents <- Some point;
+    Fun.protect
+      ~finally:(fun () -> early.contents <- None)
+      (fun () ->
+         compile ~solver:fake (minimize (sum x) ~subject_to:[ x >=. 0. ]) |> solve)
+  in
+  (match
+     stopped (fun p ->
+       Some
+         { x = Array.init (Cone_program.num_vars p) (fun j -> 10. +. float_of_int j)
+         ; y = Array.make (Cone_program.num_rows p) 0.
+         })
+   with
+   | Error (Iteration_limit (Some close)) ->
+     Alcotest.(check (array (float 0.)))
+       "the point"
+       [| 10.; 11. |]
+       (Solution.value close x);
+     Alcotest.(check (float 0.)) "its objective" 21. (Solution.objective close)
+   | _ -> Alcotest.fail "expected Iteration_limit with a point");
+  match stopped (fun _ -> None) with
+  | Error (Iteration_limit None as e) ->
+    Alcotest.(check string)
+      "in words"
+      "the solver stopped before it met its tolerances"
+      (error_to_string e)
+  | _ -> Alcotest.fail "expected Iteration_limit without a point"
 ;;
 
 (* A certificate that leaves a variable's column uncancelled is missing a
@@ -644,6 +684,7 @@ let () =
         ; case "setup failure" test_setup_failure
         ; case "certificate owners" test_certificate_owners
         ; case "incomplete certificate" test_incomplete_certificate
+        ; case "stopped early" test_stopped_early
         ; case "parameter bound twice" test_parameter_bound_twice
         ; case "warm start from another problem" test_warm_start_from_another_problem
         ; case "values at the edge of a domain" test_values_at_the_edge

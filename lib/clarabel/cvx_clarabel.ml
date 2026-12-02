@@ -207,9 +207,10 @@ let solver ?(settings = default_settings) () : Solver.t =
       | 1 -> Ok { x; y }
       | 2 -> Error (Infeasible (Some y))
       | 3 -> Error Unbounded
-      (* Almost solved, almost infeasible either way, out of iterations, out
-         of time. *)
-      | 4 | 5 | 6 | 7 | 8 -> Error Iteration_limit
+      (* Almost solved: the reduced tolerances are met. *)
+      | 4 -> Error (Iteration_limit (Some { x; y }))
+      (* Almost infeasible either way, out of iterations, out of time. *)
+      | 5 | 6 | 7 | 8 -> Error (Iteration_limit None)
       | 9 -> Error (Failed "Clarabel: numerical error")
       | 10 -> Error (Failed "Clarabel: insufficient progress")
       | status -> Error (Failed (Printf.sprintf "Clarabel: status %d" status))

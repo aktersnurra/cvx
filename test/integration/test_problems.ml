@@ -633,7 +633,7 @@ let test_infeasibility_with_uneven_scales () =
   match result scs with
   | Error (Infeasible names) ->
     Alcotest.(check (list string)) "SCS" [ "big"; "nonpos" ] names
-  | Error (Unbounded | Iteration_limit) -> ()
+  | Error (Unbounded | Iteration_limit _) -> ()
   | Error (Solver_failed msg) -> Alcotest.failf "SCS: %s" msg
   | Ok _ -> Alcotest.fail "SCS: a solution of an infeasible problem"
 ;;
@@ -699,7 +699,7 @@ let test_atoms_enforce_their_domains () =
 ;;
 
 (* SCS reports its best guess when it runs out of iterations; that is not a
-   solution. *)
+   solution. The guess is in the error. *)
 let test_scs_iteration_limit () =
   let open Cvx in
   let open Syntax in
@@ -711,7 +711,9 @@ let test_scs_iteration_limit () =
     compile ~solver (minimize (norm2 (x - vec [| 1.; 2.; 3. |]) + exp (index x 0)))
     |> solve
   with
-  | Error Iteration_limit -> ()
+  | Error (Iteration_limit (Some close)) ->
+    Alcotest.(check int) "the guess" 3 (Array.length (Solution.value close x))
+  | Error (Iteration_limit None) -> Alcotest.fail "expected the guess of SCS"
   | Ok _ -> Alcotest.fail "expected Iteration_limit, got a solution"
   | Error e -> Alcotest.failf "expected Iteration_limit, got %s" (error_to_string e)
 ;;
@@ -738,10 +740,19 @@ let test_osqp_iteration_limit () =
       ()
   in
   let stopped = ref 0
+  and close = ref 0
   and solved = ref 0 in
   for max_iter = 1 to 300 do
     match solve (compile ~solver:(osqp max_iter) problem) with
-    | Error Iteration_limit -> incr stopped
+    | Error (Iteration_limit None) -> incr stopped
+    | Error (Iteration_limit (Some near)) ->
+      incr stopped;
+      incr close;
+      (* What OSQP calls inaccurate is still near the budget. *)
+      Alcotest.(check (float 1e-3))
+        (Printf.sprintf "the weights nearly sum to one after %d iterations" max_iter)
+        1.
+        (Array.fold_left ( +. ) 0. (Solution.value near w))
     | Ok sol ->
       incr solved;
       (* The tolerance asked for on the budget row is 1e-7 of each side. *)
@@ -752,6 +763,8 @@ let test_osqp_iteration_limit () =
     | Error e -> Alcotest.failf "after %d iterations: %s" max_iter (error_to_string e)
   done;
   Alcotest.(check bool) "some limits are too low" true (!stopped > 0);
+  Alcotest.(check bool) "some of those stop close" true (!close > 0);
+  Alcotest.(check bool) "and some do not" true (!close < !stopped);
   Alcotest.(check bool) "some are enough" true (!solved > 0)
 ;;
 

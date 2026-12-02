@@ -199,9 +199,13 @@ let scs =
 These are the settings the library's tests run with. Two things to expect
 with them:
 
-- A solver that cannot reach the tolerance returns `Error Iteration_limit`
-  instead of an inaccurate answer. A trading loop should handle it, by
-  keeping the previous holdings or solving again with looser settings.
+- A solver that cannot reach the tolerance returns `Error (Iteration_limit
+  _)`, never `Ok`. When the solver marks the point where it stopped as
+  close to a solution, that point is in the error:
+  `Error (Iteration_limit (Some close))`. Read it with `Solution.value`
+  as you read a solution. It meets looser tolerances that the solver
+  chooses, so check it before you use it. A trading loop can use it, keep
+  the previous holdings, or solve again with looser settings.
   It does happen: on least CVaR with 279 stocks and 500 scenarios, Clarabel
   stopped a little short of its default tolerance of 1e-8 on 10 of 131
   problems, with residuals near 4e-8.

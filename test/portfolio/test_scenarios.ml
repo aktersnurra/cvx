@@ -145,7 +145,7 @@ let cvar_expression_agrees_with_value tc =
         (Cvx.compile ~solver:loose (Cvx.minimize (Risk.cvar ~level (Cvx.vec losses))))
     with
     | Ok sol -> sol
-    | Error Iteration_limit ->
+    | Error (Iteration_limit _) ->
       assume tc false;
       assert false
     | Error e -> Alcotest.failf "unexpected error: %s" (Cvx.error_to_string e)

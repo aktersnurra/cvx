@@ -161,8 +161,44 @@ let test_iteration_limit () =
   match
     compile ~solver (maximize (sum (entr p)) ~subject_to:[ sum p ==. 1. ]) |> solve
   with
-  | Error Iteration_limit -> ()
-  | _ -> Alcotest.fail "expected Iteration_limit"
+  | Error (Iteration_limit None) -> ()
+  | _ -> Alcotest.fail "expected Iteration_limit without a point"
+;;
+
+(* A tolerance of zero cannot be met. Clarabel then stops where it can go no
+   further and calls the point almost solved: it is in the error, and it is
+   the solution to the accuracy of the arithmetic. The nearest point to
+   (0.3, 0.9, -0.2) with a sum of one and no negative entry is
+   (0.2, 0.8, 0). *)
+let test_almost_solved () =
+  let open Cvx in
+  let open Syntax in
+  let solver =
+    Cvx_clarabel.solver
+      ~settings:
+        { Cvx_clarabel.default_settings with
+          tol_feas = 0.
+        ; tol_gap_abs = 0.
+        ; tol_gap_rel = 0.
+        }
+      ()
+  in
+  let w = var 3 in
+  match
+    compile
+      ~solver
+      (minimize
+         (sum_squares (w - vec [| 0.3; 0.9; -0.2 |]))
+         ~subject_to:[ sum w ==. 1.; w >=. 0. ])
+    |> solve
+  with
+  | Error (Iteration_limit (Some close)) ->
+    Alcotest.(check (array (float 1e-6)))
+      "the point"
+      [| 0.2; 0.8; 0. |]
+      (Solution.value close w)
+  | Ok _ -> Alcotest.fail "a tolerance of zero was met"
+  | Error e -> Alcotest.failf "expected a point: %s" (error_to_string e)
 ;;
 
 (* New values for a parameter in q, in A and in P, on one compiled problem. *)
@@ -221,6 +257,7 @@ let () =
       , [ case "duals" test_duals
         ; case "infeasible and unbounded" test_infeasible_and_unbounded
         ; case "iteration limit" test_iteration_limit
+        ; case "almost solved" test_almost_solved
         ; case "parameters" test_parameters
         ; case "workspaces freed" test_many_solvers
         ] )

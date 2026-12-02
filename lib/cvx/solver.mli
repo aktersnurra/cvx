@@ -1,17 +1,20 @@
 (** The interface a solver package implements. *)
 
+type raw =
+  { x : float array (** primal, one entry per column of [A] *)
+  ; y : float array (** dual, one entry per row of [A] *)
+  }
+
 type failure =
   | Infeasible of float array option
   (** With the solver's certificate when it gives one: a multiplier per row
           of [A], nonzero on the rows that contradict each other. *)
   | Unbounded
-  | Iteration_limit
+  | Iteration_limit of raw option
+  (** Stopped before the tolerances were met. With the point where the
+          solver stood, when the solver itself marks it as close to a
+          solution. *)
   | Failed of string
-
-type raw =
-  { x : float array (** primal, one entry per column of [A] *)
-  ; y : float array (** dual, one entry per row of [A] *)
-  }
 
 module type S = sig
   (** A solver workspace for one program. *)
