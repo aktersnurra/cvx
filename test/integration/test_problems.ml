@@ -602,28 +602,39 @@ let infeasible_names name = function
   | _ -> Alcotest.failf "%s: expected Infeasible" name
 ;;
 
-(* With coefficients this far apart both solvers stop with a multiplier of
-   zero on the second constraint, although the first is feasible alone. *)
+(* With coefficients this far apart a solver stops with a multiplier of
+   zero on the second constraint, although the first is feasible alone. Both
+   names are then given.
+
+   SCS is allowed to give up instead. Its iterates on this problem are wild
+   for thousands of steps, and whether it then sees the infeasibility depends
+   on the rounding of the machine: it did on some CI runners and not on
+   others. It must not claim a solution. *)
 let test_infeasibility_with_uneven_scales () =
   let open Cvx in
   let open Syntax in
   let x = var 1 in
-  List.iter
-    (fun (name, solver) ->
-       let names =
-         compile
-           ~solver
-           (minimize
-              x
-              ~subject_to:
-                [ Constraint.named "big" (1e-7 *. x >=. 1.)
-                ; Constraint.named "nonpos" (x <=. 0.)
-                ])
-         |> solve
-         |> infeasible_names name
-       in
-       Alcotest.(check (list string)) name [ "big"; "nonpos" ] names)
-    both
+  let result solver =
+    compile
+      ~solver
+      (minimize
+         x
+         ~subject_to:
+           [ Constraint.named "big" (1e-7 *. x >=. 1.)
+           ; Constraint.named "nonpos" (x <=. 0.)
+           ])
+    |> solve
+  in
+  Alcotest.(check (list string))
+    "OSQP"
+    [ "big"; "nonpos" ]
+    (infeasible_names "OSQP" (result osqp));
+  match result scs with
+  | Error (Infeasible names) ->
+    Alcotest.(check (list string)) "SCS" [ "big"; "nonpos" ] names
+  | Error Iteration_limit -> ()
+  | Error e -> Alcotest.failf "SCS: %s" (error_to_string e)
+  | Ok _ -> Alcotest.fail "SCS: a solution of an infeasible problem"
 ;;
 
 (* The objective's own domain can be one half of the contradiction. *)
