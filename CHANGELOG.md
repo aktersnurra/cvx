@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 - 2026-12-03
 
 - Changed: the policy of `Backtest.run` and `Backtest.run_shares` takes a
   third argument, `~drawdown`: how far the value is below its highest so
