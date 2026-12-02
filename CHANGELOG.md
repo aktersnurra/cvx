@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 - 2026-12-03
 
 - Changed: `Iteration_limit` carries a value, `Solution.t option`. It holds
   the point where the solver stopped, when the solver marks that point as
